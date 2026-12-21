@@ -1,0 +1,5 @@
+Software Co-op
+
+Requirements
+- Python and SQL
+- Experience with Kubernetes is a plus

@@ -1,0 +1,39 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# Environments and secrets
+.venv/
+.env
+.env.*
+!.env.example
+
+# Tool caches
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Your personal data stays on your machine: only the README and example files are committed
+data/profile/*
+!data/profile/README.md
+!data/profile/example_*.md
+data/postings/
+data/*.db
+
+# Eval outputs (copy the numbers you want to keep into README.md)
+evals/results/*
+!evals/results/.gitkeep
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Claude Code local settings
+.claude/settings.local.json

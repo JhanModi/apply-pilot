@@ -1,0 +1,19 @@
+# Baseline: the simplest REAL version of every stage. These are also the app's defaults.
+#   uv run python -m evals.run --config configs/experiments/baseline.toml
+# Needs Ollama running with:  ollama pull qwen3.5:4b  and  ollama pull nomic-embed-text
+
+[components]
+fetcher = "web"              # http(s) URLs, or a saved file
+parser = "html"              # visible text of an HTML page (plain text passes through)
+guard = "heuristic"          # drops lines with known injection phrases
+extractor = "llm"            # LLM lists skills as JSON, each checked against the posting
+chunker = "fixed"            # 80-word windows, 20 words of overlap
+embedder = "openai_compat"   # nomic-embed-text in Ollama
+store = "memory"
+matcher = "semantic"         # covered if a chunk's cosine similarity >= match_threshold
+writer = "llm"               # LLM writes bullets + cover note from the evidence
+orchestrator = "pipeline"
+top_k = 3
+chunk_size = 80
+chunk_overlap = 20
+match_threshold = 0.5        # picked by eye from scores on the example resume; tuning it is an improvement step

@@ -1,0 +1,16 @@
+Data Analyst Co-op
+Fernway Energy - Chicago, IL
+
+About the role
+Turn smart-meter data into insights our product and operations teams act on.
+
+What you'll do
+- Write SQL to pull and clean usage data
+- Analyze results in Python (pandas) and Excel
+- Build dashboards in Tableau or Power BI
+- Help design and read out A/B tests on new pricing plans
+
+What we're looking for
+- Coursework in statistics
+- Strong attention to detail
+- Able to explain findings clearly to non-technical stakeholders

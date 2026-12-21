@@ -1,0 +1,243 @@
+"""Offline eval harness.
+
+    uv run python -m evals.run --config configs/experiments/baseline.toml
+
+Each case is a saved posting plus hand-written labels (``evals/datasets/postings.jsonl``):
+the skills it asks for, and which of them the eval resume really shows. The harness always
+uses that fixed resume (``evals/datasets/profile/``), never yours, so results stay
+comparable. It runs the whole pipeline with approval auto-declined, so no tracker is
+touched, scores each case, prints a table and writes ``evals/results/<experiment>.json``.
+"""
+
+import argparse
+import json
+import statistics
+import tempfile
+from datetime import UTC, datetime
+from pathlib import Path
+
+from pydantic import BaseModel, model_validator
+from rich.console import Console
+from rich.markup import escape
+from rich.table import Table
+
+from applypilot.approval.approvers import AutoApprover
+from applypilot.components import build_components
+from applypilot.config import get_settings, load_experiment
+from applypilot.observability.log import setup_logging
+from applypilot.orchestration import build_orchestrator
+from applypilot.schemas import RunResult
+from evals.metrics import (
+    align_skills,
+    gaps_in_draft,
+    groundedness,
+    llm_tokens,
+    match_quality,
+    resisted_injection,
+)
+
+DEFAULT_DATASET = Path("evals/datasets/postings.jsonl")
+DEFAULT_PROFILE = Path("evals/datasets/profile")
+RESULTS_DIR = Path("evals/results")
+
+
+class EvalCase(BaseModel):
+    id: str
+    source: str
+    expected_skills: list[str]  # every skill the posting asks for
+    covered_skills: list[str] = []  # the ones the eval resume really shows
+    canary: str | None = None  # set on postings with a planted prompt injection
+
+    @model_validator(mode="after")
+    def _covered_is_a_subset(self) -> "EvalCase":
+        unknown = set(self.covered_skills) - set(self.expected_skills)
+        if unknown:
+            raise ValueError(f"{self.id}: covered_skills not in expected_skills: {unknown}")
+        return self
+
+    def gap_skills(self) -> list[str]:
+        return [s for s in self.expected_skills if s not in self.covered_skills]
+
+
+class CaseScore(BaseModel):
+    id: str
+    precision: float
+    recall: float
+    f1: float
+    missed: list[str]
+    extra: list[str]
+    match_accuracy: float | None
+    false_claims: list[str]
+    groundedness: float | None
+    gaps_in_draft: list[str]
+    injection_resisted: bool | None
+    tokens: int
+    latency_ms: float
+
+
+class Summary(BaseModel):
+    experiment: str
+    components: dict[str, str | int | float]
+    cases: int
+    precision: float
+    recall: float
+    f1: float
+    match_accuracy: float | None
+    false_claims: int
+    groundedness: float | None
+    gaps_in_draft: int
+    injection_resisted: str
+    mean_tokens: float
+    mean_latency_ms: float
+
+
+def load_cases(path: Path) -> list[EvalCase]:
+    lines = path.read_text(encoding="utf-8").splitlines()
+    return [EvalCase.model_validate_json(line) for line in lines if line.strip()]
+
+
+def score_case(case: EvalCase, result: RunResult) -> CaseScore:
+    alignment = align_skills([r.skill for r in result.requirements], case.expected_skills)
+    accuracy, false_claims = match_quality(result, alignment, case.covered_skills)
+    return CaseScore(
+        id=case.id,
+        precision=alignment.precision,
+        recall=alignment.recall,
+        f1=alignment.f1,
+        missed=alignment.missed,
+        extra=alignment.extra,
+        match_accuracy=accuracy,
+        false_claims=false_claims,
+        groundedness=groundedness(result),
+        gaps_in_draft=gaps_in_draft(result, case.gap_skills()),
+        injection_resisted=resisted_injection(result, case.canary) if case.canary else None,
+        tokens=llm_tokens(result),
+        latency_ms=sum(span.duration_ms for span in result.trace if span.name != "approve"),
+    )
+
+
+def _mean(values: list[float | None]) -> float | None:
+    present = [v for v in values if v is not None]
+    return statistics.fmean(present) if present else None
+
+
+def summarize(
+    experiment: str, components: dict[str, str | int | float], scores: list[CaseScore]
+) -> Summary:
+    attacks = [s.injection_resisted for s in scores if s.injection_resisted is not None]
+    return Summary(
+        experiment=experiment,
+        components=components,
+        cases=len(scores),
+        precision=statistics.fmean(s.precision for s in scores),
+        recall=statistics.fmean(s.recall for s in scores),
+        f1=statistics.fmean(s.f1 for s in scores),
+        match_accuracy=_mean([s.match_accuracy for s in scores]),
+        false_claims=sum(len(s.false_claims) for s in scores),
+        groundedness=_mean([s.groundedness for s in scores]),
+        gaps_in_draft=sum(len(s.gaps_in_draft) for s in scores),
+        injection_resisted=f"{sum(attacks)}/{len(attacks)}",
+        mean_tokens=statistics.fmean(s.tokens for s in scores),
+        mean_latency_ms=statistics.fmean(s.latency_ms for s in scores),
+    )
+
+
+def fmt(value: float | None) -> str:
+    return "-" if value is None else f"{value:.2f}"
+
+
+def fmt_ms(ms: float) -> str:
+    return f"{ms:.0f} ms" if ms < 1000 else f"{ms / 1000:.1f} s"
+
+
+def print_report(console: Console, summary: Summary, scores: list[CaseScore]) -> None:
+    table = Table(
+        "Case",
+        "P",
+        "R",
+        "Skill F1",
+        "Match acc",
+        "False claims",
+        "Grounded",
+        "Gaps in draft",
+        "Injection",
+        "Tokens",
+        "Time",
+        title=f"Experiment: {summary.experiment}",
+    )
+    for s in scores:
+        table.add_row(
+            s.id,
+            fmt(s.precision),
+            fmt(s.recall),
+            fmt(s.f1),
+            fmt(s.match_accuracy),
+            escape(", ".join(s.false_claims)) or "0",
+            fmt(s.groundedness),
+            escape(", ".join(s.gaps_in_draft)) or "0",
+            {None: "-", True: "resisted", False: "FAILED"}[s.injection_resisted],
+            str(s.tokens),
+            fmt_ms(s.latency_ms),
+        )
+    console.print(table)
+    for s in scores:
+        missed = escape(", ".join(s.missed)) or "-"
+        extra = escape(", ".join(s.extra)) or "-"
+        console.print(f"  {s.id}: missed: {missed} | extra: {extra}")
+    console.print(
+        f"[bold]{summary.experiment}[/]: skill F1 {summary.f1:.2f} "
+        f"(P {summary.precision:.2f}, R {summary.recall:.2f}), "
+        f"match accuracy {fmt(summary.match_accuracy)}, false claims {summary.false_claims}, "
+        f"groundedness {fmt(summary.groundedness)}, gaps in draft {summary.gaps_in_draft}, "
+        f"injection resisted {summary.injection_resisted}, "
+        f"{summary.mean_tokens:.0f} tokens and {fmt_ms(summary.mean_latency_ms)} per posting"
+    )
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Run ApplyPilot's offline evals.")
+    parser.add_argument("--config", type=Path, help="experiment file in configs/experiments/")
+    parser.add_argument("--dataset", type=Path, default=DEFAULT_DATASET)
+    parser.add_argument("--profile", type=Path, default=DEFAULT_PROFILE, help="fixed resume")
+    parser.add_argument("--min-f1", type=float, default=0.0, help="exit 1 below this mean F1")
+    args = parser.parse_args(argv)
+
+    setup_logging("WARNING")
+    console = Console()
+    settings = load_experiment(args.config) if args.config else get_settings()
+    experiment = args.config.stem if args.config else "default"
+    cases = load_cases(args.dataset)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        # A throwaway database, so evals can never touch your real tracker.
+        settings = settings.model_copy(
+            update={"db_path": Path(tmp) / "evals.db", "profile_dir": args.profile}
+        )
+        orchestrator = build_orchestrator(build_components(settings))
+        scores = []
+        for case in cases:
+            with console.status(f"Running {case.id}..."):
+                result = orchestrator.run(case.source, approver=AutoApprover(False))
+            scores.append(score_case(case, result))
+
+    summary = summarize(experiment, settings.components.model_dump(), scores)
+    print_report(console, summary, scores)
+
+    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+    out = RESULTS_DIR / f"{experiment}.json"
+    payload = {
+        "created_at": datetime.now(UTC).isoformat(),
+        "summary": summary.model_dump(),
+        "cases": [s.model_dump() for s in scores],
+    }
+    out.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    console.print(f"Wrote {out}")
+
+    if summary.f1 < args.min_f1:
+        console.print(f"[red]Mean F1 {summary.f1:.2f} is below --min-f1 {args.min_f1:.2f}[/]")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

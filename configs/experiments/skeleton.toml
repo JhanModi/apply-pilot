@@ -1,0 +1,15 @@
+# Walking skeleton: the simplest implementation at every stage, no LLM anywhere.
+# Kept as the first row of the results table, and as the offline config for tests and CI.
+
+[components]
+fetcher = "file"
+parser = "plain"
+guard = "none"
+extractor = "keyword"
+chunker = "whole_doc"
+embedder = "hashing"
+store = "memory"
+matcher = "lexical"
+writer = "template"
+orchestrator = "pipeline"
+top_k = 3

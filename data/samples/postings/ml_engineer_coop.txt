@@ -1,0 +1,23 @@
+Machine Learning Engineer Co-op (Fall term)
+Lumen Robotics - Boston, MA (hybrid)
+
+About the role
+Join our perception team for a 6-month co-op. You'll help train and ship the computer vision
+models that let our warehouse robots recognize packages and react to changes on the floor.
+
+What you'll do
+- Train and evaluate object-detection models in PyTorch
+- Build data pipelines in Python and query labelled data with SQL
+- Package models with Docker and help deploy them to our Kubernetes cluster
+- Track experiments and contribute to our MLOps tooling
+
+What we're looking for
+- Currently enrolled in a CS, data science or related program
+- Solid Python and hands-on PyTorch experience
+- Comfortable with Git and code review
+- Clear written and verbal communication
+
+Nice to have
+- Experience with AWS
+
+You'll excel here if you enjoy fast feedback loops and seeing your work run on real robots.
