@@ -23,7 +23,30 @@ def test_experiment_file_is_applied(settings: Settings, tmp_path: Path) -> None:
     assert load_experiment(experiment, base=settings).components.top_k == 7
 
 
-def test_defaults_are_the_baseline() -> None:
-    baseline = Path(__file__).parents[2] / "configs" / "experiments" / "baseline.toml"
+def test_defaults_are_the_best_experiment() -> None:
+    best = Path(__file__).parents[2] / "configs" / "experiments" / "write-1-short-ids.toml"
     defaults = Settings(_env_file=None)
-    assert load_experiment(baseline, base=defaults).components == defaults.components
+    loaded = load_experiment(best, base=defaults)
+    assert loaded.components == defaults.components
+    assert loaded.embedding == defaults.embedding
+
+
+def test_experiments_extend_each_other(settings: Settings, tmp_path: Path) -> None:
+    (tmp_path / "base.toml").write_text(
+        '[components]\ntop_k = 7\n[embedding]\nquery_prefix = "q: "\n', encoding="utf-8"
+    )
+    (tmp_path / "child.toml").write_text(
+        'extends = "base.toml"\n[components]\nmatcher = "llm_judge"\n', encoding="utf-8"
+    )
+    loaded = load_experiment(tmp_path / "child.toml", base=settings)
+    assert (loaded.components.top_k, loaded.components.matcher) == (7, "llm_judge")
+    assert loaded.embedding.query_prefix == "q: "
+
+
+@pytest.mark.parametrize(
+    "content", ["[components]\nmatchr = 'x'\n", "[component]\nmatcher = 'x'\n"]
+)
+def test_experiment_typos_are_errors(settings: Settings, tmp_path: Path, content: str) -> None:
+    (tmp_path / "typo.toml").write_text(content, encoding="utf-8")
+    with pytest.raises(ValueError, match="unknown"):
+        load_experiment(tmp_path / "typo.toml", base=settings)

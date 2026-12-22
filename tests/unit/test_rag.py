@@ -70,3 +70,19 @@ def test_api_embedder_batches_keeps_order_and_normalizes() -> None:
     assert [r["input"] for r in requests] == [["a", "b"], ["c"]]
     assert requests[0]["model"] == "nomic-embed-text"
     assert vectors == [[0.6, 0.8]] * 3
+
+
+def test_retriever_adds_the_query_and_document_prefixes() -> None:
+    seen: list[str] = []
+
+    class Recorder(HashingEmbedder):
+        def embed(self, texts: list[str]) -> list[list[float]]:
+            seen.extend(texts)
+            return super().embed(texts)
+
+    retriever = ProfileRetriever(
+        WholeDocumentChunker(), Recorder(), InMemoryVectorStore(), "q: ", "d: "
+    )
+    retriever.index([Document(source="a.md", text="Python", trust="trusted")])
+    retriever.search("SQL", k=1)
+    assert seen == ["d: Python", "q: SQL"]

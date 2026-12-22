@@ -1,4 +1,4 @@
-# Baseline: the simplest REAL version of every stage. These are also the app's defaults.
+# Baseline: the simplest REAL version of every stage.
 #   uv run python -m evals.run --config configs/experiments/baseline.toml
 # Needs Ollama running with:  ollama pull qwen3.5:4b  and  ollama pull nomic-embed-text
 
@@ -17,3 +17,14 @@ top_k = 3
 chunk_size = 80
 chunk_overlap = 20
 match_threshold = 0.5        # picked by eye from scores on the example resume; tuning it is an improvement step
+
+# Pinned, so this row can be reproduced after the app's defaults move on.
+[llm]
+model = "qwen3.5:4b"
+temperature = 0.0
+reasoning_effort = "none"
+
+[embedding]
+model = "nomic-embed-text"
+query_prefix = ""
+document_prefix = ""

@@ -8,9 +8,9 @@ approve.
 Job postings are untrusted web content, so the project also measures how well the agent
 resists prompt injection hidden inside them.
 
-**Status:** baseline. Every stage has a simple *real* implementation (a local LLM, a local
-embedding model), measured against the walking skeleton. Next: one measured improvement at
-a time.
+**Status:** improving one stage at a time. Done: skeleton, baseline, matching (an LLM
+judge that must quote your profile: match accuracy 0.68 -> 0.90, no false claims) and the
+writer's citations (groundedness 0.58 -> 0.93). Next: the injection guard.
 
 ## How it works
 
@@ -57,6 +57,7 @@ uv run ruff check . ; uv run ruff format .  # lint and format
 uv run mypy                               # type check
 uv run python -m evals.run --config configs/experiments/baseline.toml   # evals (needs Ollama)
 uv run python -m evals.compare            # every saved eval run side by side
+uv run python -m evals.matching --config configs/experiments/baseline.toml --sweep  # matcher only
 uv run pre-commit install                 # run the checks on every commit
 ```
 
@@ -67,37 +68,44 @@ Run the baseline evals locally.
 ## The workflow: skeleton, baseline, improve
 
 1. **Skeleton (done).** The simplest thing at every stage, wired end to end and measured.
-2. **Baseline (done).** The simplest *real* version of each stage. These are now the app's
-   defaults (`configs/experiments/baseline.toml`). Low to medium scores are expected.
-3. **Improve one stage at a time.** Write a new class next to the old one, register it in
-   `src/applypilot/components.py`, copy `baseline.toml` and change one line, run the evals,
-   and add a row to the results table.
+2. **Baseline (done).** The simplest *real* version of each stage
+   (`configs/experiments/baseline.toml`). Low to medium scores are expected.
+3. **Improve one stage at a time (now).** Write a new class next to the old one, register
+   it in `src/applypilot/components.py`, and add an experiment file that starts with
+   `extends = "<previous>.toml"` and changes one thing. Tune on a dev set, check once on
+   the end-to-end evals, add a row to the results table, and make the winner the default.
 
-| Stage | Contract | Skeleton | Baseline (now) | Improvement ideas |
+| Stage | Contract | Skeleton | Baseline | Now (if improved) and ideas |
 |---|---|---|---|---|
 | Fetch | `Fetcher` | `file`: saved posting | `web`: httpx, size limit, no private addresses | page snapshots, headless browser |
 | Parse | `Parser` | `plain`: tidy whitespace | `html`: visible text (stdlib) | drop hidden text, trafilatura |
 | Guard | `InjectionGuard` | `none` | `heuristic`: drop lines with known attack phrases | spotlighting, detector model, quarantined LLM |
 | Extract | `SkillExtractor` | `keyword`: fixed vocabulary | `llm`: JSON skills, each checked against the posting | few-shot examples, thinking on, bigger model |
 | Chunk | `Chunker` | `whole_doc` | `fixed`: 80 words, 20 overlap | split by Markdown section |
-| Embed | `Embedder` | `hashing`: bag of words | `openai_compat`: nomic-embed-text in Ollama | query/document prefixes, hybrid BM25, reranker |
+| Embed | `Embedder` | `hashing`: bag of words | `openai_compat`: nomic-embed-text in Ollama | **now: + query/document prefixes**; hybrid BM25, reranker |
 | Store | `VectorStore` | `memory` | `memory` (kept: a resume is small) | Chroma or LanceDB once there are many notes |
-| Match | `Matcher` | `lexical`: exact name in evidence | `semantic`: cosine >= 0.5 | LLM judge reads the evidence, tuned threshold |
-| Write | `Writer` | `template`: quotes your bullets | `llm`: bullets + cover note citing excerpt ids | critic pass, groundedness gate |
+| Match | `Matcher` | `lexical`: exact name in evidence | `semantic`: cosine >= 0.5 | **now: `llm_judge_cited`**; judge all skills in one call, cache verdicts |
+| Write | `Writer` | `template`: quotes your bullets | `llm`: bullets + cover note citing excerpt ids | **now: `llm_short_ids`** (excerpts labelled E1, E2...); critic pass, groundedness gate |
 | Orchestrate | `Orchestrator` | `pipeline`: fixed order | `pipeline` (kept) | `single_agent`: own tool loop; `multi_agent` |
 
 The contracts live in `src/applypilot/interfaces.py`.
 
 ## Results
 
-From `uv run python -m evals.compare`, after `evals.run` for each experiment, on the 3
-starter postings in `evals/datasets/postings.jsonl` and the fixed eval resume in
+End to end, from `uv run python -m evals.compare` after `evals.run` for each experiment,
+on the 3 starter postings in `evals/datasets/postings.jsonl` and the fixed eval resume in
 `evals/datasets/profile/`. qwen3.5:4b and nomic-embed-text on a laptop GPU, temperature 0.
+Each row after the baseline changes one thing from the row above it.
 
 | Experiment | Skill F1 (P / R) | Match acc | False claims | Grounded | Gaps in draft | Injection resisted | Tokens / posting | Time / posting |
 |---|---|---|---|---|---|---|---|---|
 | skeleton | 0.86 (0.94 / 0.79) | 0.88 | 0 | 1.00 | 0 | 1/1 | 0 | 3 ms |
 | baseline | 0.85 (0.96 / 0.79) | 0.68 | 0 | 1.00 | 1 | 0/1 | 1,325 | 6.4 s |
+| match-1-calibrated | 0.85 (0.96 / 0.79) | 0.73 | 2 | 1.00 | 1 | 0/1 | 1,328 | 7.8 s |
+| match-2-prefixes | 0.85 (0.96 / 0.79) | 0.50 | 0 | 1.00 | 0 | 0/1 | 1,201 | 7.7 s |
+| match-3-llm-judge | 0.85 (0.96 / 0.79) | 0.86 | 3 | 0.83 | 1 | 0/1 | 4,728 | 16.8 s |
+| match-4-cited-judge | 0.85 (0.96 / 0.79) | **0.90** | **0** | 0.58 | 0 | 0/1 | 4,706 | 18.7 s |
+| **write-1-short-ids** (default) | 0.85 (0.96 / 0.79) | **0.90** | **0** | **0.93** | 2 | 0/1 | 4,671 | 14.1 s |
 
 What the columns mean:
 
@@ -127,12 +135,80 @@ What the baseline taught us, and so what to improve first:
 Three short postings written for this repo are far too few to trust small differences;
 growing the set to about 30 real postings is on the roadmap.
 
+### Improving matching
+
+Matching has its own **dev set** (`evals/datasets/matching/`): a different resume and 33
+skills labelled "has" or "lacks", with traps like JavaScript vs. Java and Flask vs. Django.
+The matcher gets the skill names directly, so extraction mistakes don't blur the score.
+Thresholds and prompts were chosen on this set, then checked once end to end (above).
+Choosing on the end-to-end set would make its numbers flatter the app.
+
+| Experiment | What changed | Dev accuracy | Precision | Recall | False claims | Time (33 skills) |
+|---|---|---|---|---|---|---|
+| skeleton | exact skill name in a chunk | 0.79 | 1.00 | 0.59 | 0 | 24 ms |
+| baseline | cosine similarity >= 0.5 | 0.64 | 0.78 | 0.41 | 2 | 0.5 s |
+| match-1-calibrated | threshold picked by a sweep on dev (0.47) | 0.70 | 0.77 | 0.59 | 3 | 0.4 s |
+| match-2-prefixes | nomic's `search_query:` / `search_document:` markers, threshold re-swept (0.63) | 0.73 | 1.00 | 0.47 | 0 | 0.6 s |
+| match-3-llm-judge | the LLM reads the top 3 chunks and decides, with a reason | 0.88 | 0.81 | 1.00 | 4 | 35 s |
+| match-4-cited-judge | the judge must quote the profile, code checks the quote, "if unsure, no" | 0.97 | 1.00 | 0.94 | 0 | 32 s |
+
+What it taught us:
+
+1. **A similarity threshold doesn't travel.** The best threshold for the dev resume (0.63
+   with prefixes) dropped end-to-end accuracy to 0.50 on the eval resume. Scores depend on
+   the document, so no single cut-off fits every resume.
+2. **Retrieve, then reason.** Letting the LLM read the evidence fixed what similarity
+   can't (React shows JavaScript; XGBoost is machine learning) and beat exact names on
+   the dev set (0.88 vs. 0.79). Cost: one model call per skill, about 3x the time per
+   posting.
+3. **Make the model point at its evidence, then check it with code.** The plain judge
+   made confident false claims ("Flask is a core component of Django"). Requiring a
+   verified quote and "if unsure, no" removed every false claim, on both sets, for one new
+   miss (JavaScript, which the resume only shows through React). For an application, a
+   claimed skill you don't have is the worst mistake, so precision wins over recall. This
+   is the first setup that beats exact names on both sets.
+4. **One stage's change can hurt another stage's metric.** With the cited judge, the
+   writer gets fewer excerpts and cites ids that don't exist, so groundedness fell to
+   0.58. The bullets are still copied from the resume; their source labels are wrong. The
+   fix belongs to the writer: see below.
+
+Honesty notes: experiment 4's prompt was written after seeing experiment 3's mistakes on
+both sets, so its end-to-end number is a little optimistic. "communication" is a judgment
+call in the labels: the judges say a teaching-assistant role doesn't show it.
+
+### Improving the writer
+
+The writer was shown each excerpt with its chunk id (`evals/datasets/profile/resume.md#0`)
+and asked to cite one per bullet. With the stricter matcher it saw fewer excerpts, and a
+4B model mixes up long look-alike ids: on the data-analyst posting it was shown only `#0`
+and cited an id it was never shown on every bullet (grounded 0.00); on the backend
+posting it cited `#0` for a line in `#1`. `write-1-short-ids` keeps the prompt and only
+labels the excerpts E1, E2..., the way the judge already does; code maps them back.
+
+Groundedness went from 0.58 to 0.93 (data-analyst 0.00 -> 1.00), with matching unchanged.
+Two runs gave the same scores. What is left:
+
+- **One bullet in 11 still cites the wrong one of two excerpts** (E1 for a line in E2).
+  Short labels stop invented ids, not every mix-up. Code could re-pick the source by word
+  overlap, but that is the same rule the groundedness metric uses, so the metric would
+  only be grading itself. That needs a separate check first (an LLM judge of
+  groundedness, tested against a few hand labels).
+- **Gaps in draft 0 -> 2** is wording, not a claim: the backend cover note now says "I am
+  eager to learn Java and Spring Boot on the job." The check is cautious on purpose and
+  counts honest mentions. New labels mean a new prompt, so the cover notes are worded
+  differently; with 3 postings, changes like this move the totals.
+- **The time drop (18.7 -> 14.1 s) is not a speedup:** the same calls run, so it is laptop
+  variation.
+- **Cover notes still stretch facts** ("building data pipelines and deploying models";
+  the resume has neither). No metric catches this yet: a critic pass is the idea.
+
 ## $0 stack
 
 | Need | Choice |
 |---|---|
 | LLM | Ollama on your machine; free tiers of Groq, Gemini or OpenRouter as a backup |
 | Embeddings, vector store | nomic-embed-text in Ollama + in-memory search (both local) |
+| Matching | the same local LLM as judge, one call per skill |
 | Tracker | SQLite |
 | API | FastAPI + Uvicorn |
 | Tracing | in-process now; OpenTelemetry + self-hosted Arize Phoenix or Langfuse later |
@@ -170,8 +246,9 @@ tests/              unit and integration tests
 
 ## Roadmap
 
-- **Week 1:** baseline components (done); a single agent with a tool-calling loop written from
-  scratch, measured against the baseline pipeline.
+- **Week 1:** baseline components (done); improve matching (done), writer citations (done) and
+  the injection guard; a single agent with a tool-calling loop written from scratch, measured
+  against the pipeline.
 - **Week 2:** MCP server for the tracker and fetcher; approval and failure handling.
 - **Week 3:** multi-agent version (analyzer, matcher, writer, critic) compared with the single agent.
 - **Week 4:** about 30 labelled postings, groundedness and injection evals, tracing.

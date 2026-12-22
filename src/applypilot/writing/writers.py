@@ -93,20 +93,47 @@ class LLMWriter:
         self.llm = llm
 
     def write(self, posting: Document, report: MatchReport) -> Draft:
-        chunks = _evidence_chunks(report)
+        # label shown to the model -> chunk; a cited label maps back to the real chunk id.
+        by_label = {
+            self._label(i, chunk): chunk
+            for i, chunk in enumerate(_evidence_chunks(report).values(), start=1)
+        }
         messages = [
             ChatMessage(role="system", content=WRITE_PROMPT),
-            ChatMessage(role="user", content=_write_request(posting, report, chunks)),
+            ChatMessage(role="user", content=_write_request(posting, report, by_label)),
         ]
         reply = chat_json(self.llm, messages, _DraftReply)
         bullets: list[DraftBullet] = []
         for bullet in reply.bullets:
-            source = bullet.source_chunk_id if bullet.source_chunk_id in chunks else None
-            if source is None:
+            chunk = by_label.get(bullet.source_chunk_id)
+            if chunk is None:
                 logger.info("Bullet cites unknown excerpt %r", bullet.source_chunk_id)
             if bullet.text.strip():
-                bullets.append(DraftBullet(text=bullet.text.strip(), source_chunk_id=source))
+                bullets.append(
+                    DraftBullet(
+                        text=bullet.text.strip(), source_chunk_id=chunk.id if chunk else None
+                    )
+                )
         return Draft(bullets=bullets, cover_note=reply.cover_note.strip())
+
+    @staticmethod
+    def _label(index: int, chunk: Chunk) -> str:
+        """The id the model sees for an excerpt: here the chunk's own id."""
+        return chunk.id
+
+
+class ShortIdLLMWriter(LLMWriter):
+    """The LLM writer with excerpts labelled E1, E2... instead of "resume.md#0".
+
+    Same prompt; only the labels change. Small models mix up long look-alike ids
+    ("resume.md#0" vs "resume.md#1") or cite one they were never shown, so a true bullet
+    loses its source. Short labels are what the LLM judge already uses; code maps each one
+    back to the real chunk id, and a label that wasn't offered still keeps no source.
+    """
+
+    @staticmethod
+    def _label(index: int, chunk: Chunk) -> str:
+        return f"E{index}"
 
 
 def _evidence_chunks(report: MatchReport) -> dict[str, Chunk]:
@@ -119,8 +146,9 @@ def _evidence_chunks(report: MatchReport) -> dict[str, Chunk]:
     }
 
 
-def _write_request(posting: Document, report: MatchReport, chunks: dict[str, Chunk]) -> str:
-    excerpts = "\n\n".join(f"[id: {c.id}]\n{c.text}" for c in chunks.values()) or "(none)"
+def _write_request(posting: Document, report: MatchReport, by_label: dict[str, Chunk]) -> str:
+    excerpts = "\n\n".join(f"[id: {label}]\n{c.text}" for label, c in by_label.items())
+    excerpts = excerpts or "(none)"
     return (
         f"{posting_block(posting)}\n\n"
         f"Excerpts from the student's profile:\n{excerpts}\n\n"

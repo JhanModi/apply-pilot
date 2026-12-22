@@ -37,13 +37,19 @@ class EmbeddingSettings(BaseModel):
     model: str = "nomic-embed-text"
     api_key: SecretStr | None = None
     timeout_s: float = 60.0
+    # Some models embed questions and documents differently and want a marker in front of
+    # each, e.g. nomic-embed-text: "search_query: " and "search_document: ".
+    # Change or clear these if you switch to a model that doesn't use them.
+    query_prefix: str = "search_query: "
+    document_prefix: str = "search_document: "
 
 
 class ComponentSettings(BaseModel):
     """Which implementation runs at each stage. Options live in ``applypilot.components``.
 
-    The defaults are the current best known setup (the baseline). The walking skeleton is
-    kept as ``configs/experiments/skeleton.toml``: it needs no model, so tests and CI use it.
+    The defaults are the best setup measured so far (``write-1-short-ids.toml``). Every
+    earlier row of the results table has its own file in ``configs/experiments/``. The
+    skeleton needs no model, so tests and CI use it.
     """
 
     fetcher: str = "web"
@@ -53,13 +59,13 @@ class ComponentSettings(BaseModel):
     chunker: str = "fixed"
     embedder: str = "openai_compat"
     store: str = "memory"
-    matcher: str = "semantic"
-    writer: str = "llm"
+    matcher: str = "llm_judge_cited"
+    writer: str = "llm_short_ids"
     orchestrator: str = "pipeline"
     top_k: int = 3
     chunk_size: int = 80  # words per chunk (fixed chunker)
     chunk_overlap: int = 20  # words shared by neighbouring chunks
-    match_threshold: float = 0.5  # cosine similarity that counts as evidence (semantic matcher)
+    match_threshold: float = 0.63  # cosine similarity that counts (semantic matcher only)
 
 
 class Settings(BaseSettings):
@@ -86,10 +92,31 @@ class Settings(BaseSettings):
         return self.model_copy(update={"components": ComponentSettings(**merged)})
 
 
+EXPERIMENT_SECTIONS = ("llm", "embedding", "components")
+
+
 def load_experiment(path: Path, base: Settings | None = None) -> Settings:
-    """Apply an experiment file (``configs/experiments/*.toml``) on top of the base settings."""
+    """Apply an experiment file (``configs/experiments/*.toml``) on top of the base settings.
+
+    The file has ``[components]``, ``[embedding]`` and/or ``[llm]`` tables. It may start with
+    ``extends = "other.toml"`` (a path relative to it), so it only lists what it changes.
+    Unknown sections or keys are errors, so a typo can't silently do nothing.
+    """
     data = tomllib.loads(path.read_text(encoding="utf-8"))
-    return (base or get_settings()).with_components(**data.get("components", {}))
+    settings = base or get_settings()
+    parent = data.pop("extends", None)
+    if parent is not None:
+        settings = load_experiment(path.parent / parent, settings)
+    updates: dict[str, BaseModel] = {}
+    for section, values in data.items():
+        if section not in EXPERIMENT_SECTIONS:
+            raise ValueError(f"{path}: unknown section [{section}]")
+        current: BaseModel = getattr(settings, section)
+        unknown = set(values) - set(type(current).model_fields)
+        if unknown:
+            raise ValueError(f"{path}: unknown key(s) in [{section}]: {sorted(unknown)}")
+        updates[section] = type(current).model_validate({**current.model_dump(), **values})
+    return settings.model_copy(update=updates)
 
 
 @lru_cache

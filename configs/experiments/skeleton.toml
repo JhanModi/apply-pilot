@@ -13,3 +13,8 @@ matcher = "lexical"
 writer = "template"
 orchestrator = "pipeline"
 top_k = 3
+
+# Pinned, so this row stays reproducible as the app's defaults move on.
+[embedding]
+query_prefix = ""
+document_prefix = ""

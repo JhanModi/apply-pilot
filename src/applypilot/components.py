@@ -29,7 +29,12 @@ from applypilot.interfaces import (
     Writer,
 )
 from applypilot.llm import LLMClient, build_llm
-from applypilot.matching.matchers import LexicalMatcher, SemanticMatcher
+from applypilot.matching.matchers import (
+    CitedLLMJudgeMatcher,
+    LexicalMatcher,
+    LLMJudgeMatcher,
+    SemanticMatcher,
+)
 from applypilot.rag.chunkers import FixedSizeChunker, WholeDocumentChunker
 from applypilot.rag.embedders import HashingEmbedder, OpenAICompatEmbedder
 from applypilot.rag.profile import load_profile
@@ -37,7 +42,7 @@ from applypilot.rag.retriever import ProfileRetriever
 from applypilot.rag.stores import InMemoryVectorStore
 from applypilot.security.guards import HeuristicGuard, NoGuard
 from applypilot.tracker.sqlite import SQLiteTracker
-from applypilot.writing.writers import LLMWriter, TemplateWriter
+from applypilot.writing.writers import LLMWriter, ShortIdLLMWriter, TemplateWriter
 
 logger = logging.getLogger(__name__)
 
@@ -57,7 +62,8 @@ class Deps:
         return self._llm
 
 
-# name -> factory. The first entry of each table is the skeleton's, the second the baseline's.
+# name -> factory. In each table the first entry is the skeleton's and the second the
+# baseline's; later ones are improvements.
 FETCHERS: dict[str, Callable[[Deps], Fetcher]] = {
     "file": lambda d: FileFetcher(root=d.settings.data_dir),
     "web": lambda d: WebFetcher(root=d.settings.data_dir),
@@ -92,10 +98,13 @@ MATCHERS: dict[str, Callable[[Deps], Matcher]] = {
     "semantic": lambda d: SemanticMatcher(
         top_k=d.settings.components.top_k, threshold=d.settings.components.match_threshold
     ),
+    "llm_judge": lambda d: LLMJudgeMatcher(d.llm, top_k=d.settings.components.top_k),
+    "llm_judge_cited": lambda d: CitedLLMJudgeMatcher(d.llm, top_k=d.settings.components.top_k),
 }
 WRITERS: dict[str, Callable[[Deps], Writer]] = {
     "template": lambda d: TemplateWriter(),
     "llm": lambda d: LLMWriter(d.llm),
+    "llm_short_ids": lambda d: ShortIdLLMWriter(d.llm),
 }
 
 
@@ -129,6 +138,8 @@ def build_components(settings: Settings, llm: LLMClient | None = None) -> Compon
         chunker=_pick(CHUNKERS, "chunker", deps),
         embedder=_pick(EMBEDDERS, "embedder", deps),
         store=_pick(STORES, "store", deps),
+        query_prefix=settings.embedding.query_prefix,
+        document_prefix=settings.embedding.document_prefix,
     )
     chunks = retriever.index(load_profile(settings.profile_dir))
     logger.info("Indexed %d profile chunk(s) from %s", chunks, settings.profile_dir)

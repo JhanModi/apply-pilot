@@ -31,9 +31,20 @@ class ConsoleApprover:
 
 def render_draft(console: Console, draft: Draft, report: MatchReport) -> None:
     # escape(): text from a posting or a model must never be read as rich markup.
-    covered = escape(", ".join(report.covered_skills()) or "none")
-    gaps = escape(", ".join(report.gap_skills()) or "none")
-    console.print(Panel(f"[green]Covered:[/] {covered}\n[yellow]Gaps:[/] {gaps}", title="Skills"))
+    if any(m.reason for m in report.matches):
+        # A judging matcher explains each call, so you can check it before approving.
+        lines = [
+            f"{'[green]has[/]  ' if m.covered else '[yellow]gap[/]  '} "
+            f"[bold]{escape(m.requirement.skill)}[/]: {escape(m.reason or '')}"
+            for m in report.matches
+        ]
+        console.print(Panel("\n".join(lines), title="Skills"))
+    else:
+        covered = escape(", ".join(report.covered_skills()) or "none")
+        gaps = escape(", ".join(report.gap_skills()) or "none")
+        console.print(
+            Panel(f"[green]Covered:[/] {covered}\n[yellow]Gaps:[/] {gaps}", title="Skills")
+        )
     bullets = "\n".join(f"- {escape(b.text)}" for b in draft.bullets) or "(no bullets)"
     console.print(Panel(bullets, title="Draft resume bullets"))
     console.print(Panel(escape(draft.cover_note), title="Draft cover note"))

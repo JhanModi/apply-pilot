@@ -1,0 +1,7 @@
+# Matching, experiment 4: a cautious judge. It must quote the profile words that show the
+# skill, code checks the quote exists, and "if unsure, answer false". Aims to cut the
+# false claims experiment 3 made, without losing much recall.
+extends = "match-3-llm-judge.toml"
+
+[components]
+matcher = "llm_judge_cited"

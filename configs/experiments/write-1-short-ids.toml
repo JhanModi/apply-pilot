@@ -1,0 +1,8 @@
+# Writing, experiment 1: label the excerpts E1, E2... instead of "resume.md#0".
+# After matching got stricter (match-4), the writer saw fewer excerpts and cited ids it
+# was never shown or mixed up #0 and #1, so true bullets lost their source. Same prompt;
+# only the labels change.
+extends = "match-4-cited-judge.toml"
+
+[components]
+writer = "llm_short_ids"

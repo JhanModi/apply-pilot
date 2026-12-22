@@ -1,0 +1,12 @@
+# Matching, experiment 2: nomic-embed-text was trained with a marker in front of every text,
+# "search_query: " for questions and "search_document: " for passages. Without them, a
+# two-word skill and an 80-word chunk are embedded as if they were the same kind of text.
+# New prefixes move every similarity score, so the threshold is re-picked on the dev set.
+extends = "match-1-calibrated.toml"
+
+[embedding]
+query_prefix = "search_query: "
+document_prefix = "search_document: "
+
+[components]
+match_threshold = 0.63   # best range in the dev sweep with prefixes: 0.62 to 0.63

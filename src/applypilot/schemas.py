@@ -47,6 +47,7 @@ class SkillMatch(BaseModel):
     requirement: Requirement
     covered: bool
     evidence: list[Evidence] = Field(default_factory=list)
+    reason: str | None = None  # a matcher's explanation, when it gives one
 
 
 class MatchReport(BaseModel):

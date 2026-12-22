@@ -1,9 +1,9 @@
 import json
 
 from applypilot.llm.fake import FakeLLM
-from applypilot.matching.matchers import SemanticMatcher
+from applypilot.matching.matchers import CitedLLMJudgeMatcher, LLMJudgeMatcher, SemanticMatcher
 from applypilot.schemas import Chunk, Document, Evidence, MatchReport, Requirement, SkillMatch
-from applypilot.writing.writers import LLMWriter
+from applypilot.writing.writers import LLMWriter, ShortIdLLMWriter
 
 CHUNK = Chunk(id="resume.md#0", source="resume.md", text="- Built an API in Python")
 
@@ -63,3 +63,52 @@ def test_llm_writer_sends_evidence_and_gaps_and_checks_citations() -> None:
     assert "[id: resume.md#0]\n- Built an API in Python" in request
     assert "Skills the student is missing: Kubernetes" in request
     assert request.startswith("<posting>\nPython job\n</posting>")
+
+
+def test_short_id_writer_labels_excerpts_and_maps_them_back() -> None:
+    reply = {
+        "bullets": [
+            {"text": "Built an API in Python", "source_chunk_id": "E1"},
+            {"text": "Led a team of 12", "source_chunk_id": "E2"},  # never offered
+            {"text": "Wrote Python", "source_chunk_id": "resume.md#0"},  # long ids aren't shown
+        ],
+        "cover_note": "Hello!",
+    }
+    llm = FakeLLM([json.dumps(reply)])
+    draft = ShortIdLLMWriter(llm).write(Document(source="p", text="Python job"), report())
+
+    assert [b.source_chunk_id for b in draft.bullets] == ["resume.md#0", None, None]
+    request = llm.calls[0][1].content
+    assert "[id: E1]\n- Built an API in Python" in request
+    assert "resume.md" not in request
+
+
+def test_llm_judge_maps_short_ids_back_to_chunks_and_keeps_the_reason() -> None:
+    reply = {"reason": "Built an API in Python.", "has_skill": True, "evidence_ids": ["E1"]}
+    llm = FakeLLM([json.dumps(reply)])
+    report = LLMJudgeMatcher(llm).match([Requirement(skill="Python")], FixedScores({"Python": 0.4}))
+    [match] = report.matches
+    assert match.covered
+    assert [e.chunk.id for e in match.evidence] == ["resume.md#0"]
+    assert match.reason == "Built an API in Python."
+    assert "[E1]\n- Built an API in Python" in llm.calls[0][1].content
+
+
+def cited(quote: str, has_skill: bool) -> SkillMatch:
+    reply = {"quote": quote, "reason": "because", "has_skill": has_skill}
+    matcher = CitedLLMJudgeMatcher(FakeLLM([json.dumps(reply)]))
+    [match] = matcher.match([Requirement(skill="Python")], FixedScores({"Python": 0.4})).matches
+    return match
+
+
+def test_cited_judge_checks_the_quote_is_really_in_the_profile() -> None:
+    found = cited("built an  API in python", has_skill=True)
+    assert found.covered
+    assert [e.chunk.id for e in found.evidence] == ["resume.md#0"]
+
+    made_up = cited("Python expert, 10 years", has_skill=True)
+    assert not made_up.covered
+    assert made_up.reason is not None and "Quote not found" in made_up.reason
+
+    no = cited("", has_skill=False)
+    assert (no.covered, no.evidence) == (False, [])

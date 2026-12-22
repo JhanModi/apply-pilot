@@ -1,0 +1,7 @@
+# Matching, experiment 1: pick the similarity threshold from data, not by eye.
+# 0.47 = best accuracy in the threshold sweep on the matching dev set:
+#   uv run python -m evals.matching --config configs/experiments/baseline.toml --sweep
+extends = "baseline.toml"
+
+[components]
+match_threshold = 0.47

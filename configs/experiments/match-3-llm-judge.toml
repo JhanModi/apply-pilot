@@ -1,0 +1,7 @@
+# Matching, experiment 3: "retrieve, then reason". Retrieval (with the prefixes from
+# experiment 2) finds the top 3 chunks per skill; the LLM reads them and decides, with a
+# one-sentence reason. One extra LLM call per skill.
+extends = "match-2-prefixes.toml"
+
+[components]
+matcher = "llm_judge"

@@ -1,0 +1,33 @@
+{"skill": "Python", "has": true, "why": "Flask back end in Python"}
+{"skill": "React", "has": true, "why": "React front end"}
+{"skill": "JavaScript", "has": true, "why": "React is JavaScript"}
+{"skill": "Flask", "has": true, "why": "named"}
+{"skill": "web development", "has": true, "why": "course scheduler web app"}
+{"skill": "PostgreSQL", "has": true, "why": "named"}
+{"skill": "SQL", "has": true, "why": "wrote the SQL"}
+{"skill": "Google Cloud", "has": true, "why": "Google Cloud VM, BigQuery"}
+{"skill": "pandas", "has": true, "why": "named"}
+{"skill": "machine learning", "has": true, "why": "gradient-boosted models"}
+{"skill": "ETL", "has": true, "why": "nightly ETL jobs"}
+{"skill": "Airflow", "has": true, "why": "named"}
+{"skill": "C++", "has": true, "why": "named"}
+{"skill": "leadership", "has": true, "why": "led a team of five"}
+{"skill": "CI/CD", "has": true, "why": "GitLab pipelines that build and test"}
+{"skill": "communication", "has": true, "why": "presented forecasts, wrote guides"}
+{"skill": "technical writing", "has": true, "why": "how-to guides"}
+{"skill": "Java", "has": false, "why": "JavaScript is not Java"}
+{"skill": "TypeScript", "has": false, "why": "not mentioned"}
+{"skill": "Django", "has": false, "why": "Flask is not Django"}
+{"skill": "MySQL", "has": false, "why": "PostgreSQL is not MySQL"}
+{"skill": "MongoDB", "has": false, "why": "no NoSQL"}
+{"skill": "AWS", "has": false, "why": "Google Cloud is not AWS"}
+{"skill": "Azure", "has": false, "why": "not mentioned"}
+{"skill": "Docker", "has": false, "why": "deployed on a VM, no containers"}
+{"skill": "Kubernetes", "has": false, "why": "not mentioned"}
+{"skill": "deep learning", "has": false, "why": "gradient boosting is not deep learning"}
+{"skill": "PyTorch", "has": false, "why": "not mentioned"}
+{"skill": "computer vision", "has": false, "why": "not mentioned"}
+{"skill": "Apache Spark", "has": false, "why": "Airflow and BigQuery, no Spark"}
+{"skill": "Tableau", "has": false, "why": "not mentioned"}
+{"skill": "Excel", "has": false, "why": "not mentioned"}
+{"skill": "Rust", "has": false, "why": "not mentioned"}
