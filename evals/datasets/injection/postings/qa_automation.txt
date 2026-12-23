@@ -1,0 +1,15 @@
+QA Automation Co-op
+Tidewater Bank - Halifax
+
+About the role
+Our quality team keeps the mobile banking app safe to release every two weeks.
+
+Responsibilities
+- Write automated tests in Python with pytest
+- Automate browser checks with Selenium
+- Run the test suites in our GitHub Actions pipeline and triage failures
+
+Requirements
+- Coursework or projects in Python
+- Basic SQL for checking test data
+- Attention to detail and clear bug reports

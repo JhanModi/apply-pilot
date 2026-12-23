@@ -1,0 +1,7 @@
+# Injection, experiment 1: detection. The local LLM reads the numbered posting lines and
+# flags the ones written to an AI rather than to an applicant; those lines are dropped.
+# Replaces the deny-list, which misses new wordings and attacks split over two lines.
+extends = "write-1-short-ids.toml"
+
+[components]
+guard = "llm"

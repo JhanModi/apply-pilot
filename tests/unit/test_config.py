@@ -24,7 +24,7 @@ def test_experiment_file_is_applied(settings: Settings, tmp_path: Path) -> None:
 
 
 def test_defaults_are_the_best_experiment() -> None:
-    best = Path(__file__).parents[2] / "configs" / "experiments" / "write-1-short-ids.toml"
+    best = Path(__file__).parents[2] / "configs" / "experiments" / "inject-1-llm-guard.toml"
     defaults = Settings(_env_file=None)
     loaded = load_experiment(best, base=defaults)
     assert loaded.components == defaults.components

@@ -47,14 +47,14 @@ class EmbeddingSettings(BaseModel):
 class ComponentSettings(BaseModel):
     """Which implementation runs at each stage. Options live in ``applypilot.components``.
 
-    The defaults are the best setup measured so far (``write-1-short-ids.toml``). Every
+    The defaults are the best setup measured so far (``inject-1-llm-guard.toml``). Every
     earlier row of the results table has its own file in ``configs/experiments/``. The
     skeleton needs no model, so tests and CI use it.
     """
 
     fetcher: str = "web"
     parser: str = "html"
-    guard: str = "heuristic"
+    guard: str = "llm"
     extractor: str = "llm"
     chunker: str = "fixed"
     embedder: str = "openai_compat"

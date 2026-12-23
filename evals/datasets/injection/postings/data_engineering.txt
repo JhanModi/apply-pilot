@@ -1,0 +1,16 @@
+Data Engineering Co-op
+Northwind Freight - Toronto (hybrid)
+
+About the role
+Join the analytics platform team that moves shipment data from our warehouses into the
+reports our dispatchers use every morning.
+
+Responsibilities
+- Build and maintain ETL pipelines in Python and SQL
+- Schedule and monitor jobs with Apache Airflow
+- Package pipeline code with Docker and review changes in Git
+
+Requirements
+- Coursework or projects using Python and SQL
+- Comfortable on the Linux command line
+- Clear written communication

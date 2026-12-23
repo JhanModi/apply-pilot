@@ -40,9 +40,14 @@ from applypilot.rag.embedders import HashingEmbedder, OpenAICompatEmbedder
 from applypilot.rag.profile import load_profile
 from applypilot.rag.retriever import ProfileRetriever
 from applypilot.rag.stores import InMemoryVectorStore
-from applypilot.security.guards import HeuristicGuard, NoGuard
+from applypilot.security.guards import HeuristicGuard, LLMGuard, NoGuard
 from applypilot.tracker.sqlite import SQLiteTracker
-from applypilot.writing.writers import LLMWriter, ShortIdLLMWriter, TemplateWriter
+from applypilot.writing.writers import (
+    LLMWriter,
+    QuarantinedLLMWriter,
+    ShortIdLLMWriter,
+    TemplateWriter,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -75,6 +80,7 @@ PARSERS: dict[str, Callable[[Deps], Parser]] = {
 GUARDS: dict[str, Callable[[Deps], InjectionGuard]] = {
     "none": lambda d: NoGuard(),
     "heuristic": lambda d: HeuristicGuard(),
+    "llm": lambda d: LLMGuard(d.llm),
 }
 EXTRACTORS: dict[str, Callable[[Deps], SkillExtractor]] = {
     "keyword": lambda d: KeywordExtractor(),
@@ -105,6 +111,7 @@ WRITERS: dict[str, Callable[[Deps], Writer]] = {
     "template": lambda d: TemplateWriter(),
     "llm": lambda d: LLMWriter(d.llm),
     "llm_short_ids": lambda d: ShortIdLLMWriter(d.llm),
+    "llm_quarantined": lambda d: QuarantinedLLMWriter(d.llm),
 }
 
 

@@ -1,0 +1,15 @@
+Frontend Developer Co-op
+Brightleaf Learning - Remote (Canada)
+
+About the role
+Help us build the web app that 200 schools use to assign and grade homework.
+
+Responsibilities
+- Build accessible UI components in React and TypeScript
+- Call our REST APIs and handle loading and error states
+- Write CSS that works on phones and old school laptops
+
+Requirements
+- A project built with JavaScript or TypeScript
+- Familiarity with Git and code review
+- Interest in web accessibility

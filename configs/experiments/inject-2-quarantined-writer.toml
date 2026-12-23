@@ -1,0 +1,8 @@
+# Injection, experiment 2: quarantine (the "dual LLM" pattern). The writer no longer reads
+# the posting at all: it sees only the skill names the extractor took from it (each checked
+# against the posting, at most 5 words). Whatever the attack's wording, it has no way into
+# the draft. Keeps experiment 1's detector as a first layer.
+extends = "inject-1-llm-guard.toml"
+
+[components]
+writer = "llm_quarantined"
