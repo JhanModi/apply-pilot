@@ -1,0 +1,887 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ApplyPilot agent architecture</title>
+<meta name="claude:search" content="An animated five-slide carousel explaining which agent-building techniques ApplyPilot uses: harness engineering, loop engineering and graph engineering. Each slide animates one idea on ApplyPilot's real parts: the harness around a local model, the single agent's tool-calling loop, and the pipeline as a graph with shared state. Swipe or use the arrows. Off-white dotted background with green, yellow and black cards, like a social-media explainer carousel.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+  --paper:light-dark(#fafaf6,#0f1411);--dotc:light-dark(#d6d9d0,#222a24);
+  --ink:light-dark(#121212,#eef2ee);--mute:light-dark(#6a6e68,#9aa59d);--line:light-dark(#d7dad2,#2c342e);
+  --card:light-dark(#ffffff,#161c18);--gr:light-dark(#13803d,#46c776);--grs:#13803d;--yel:#ffd21a;
+  --ypale:light-dark(#fff4c2,#3a3311);--blk:#111111}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;color:var(--ink);font:16px/1.5 "Plus Jakarta Sans",system-ui,sans-serif;overflow-x:clip;
+  background:var(--paper) radial-gradient(var(--dotc) 1px,transparent 1.3px) 0 0/22px 22px}
+h1,h2,h3{margin:0;font-weight:800;line-height:1.02;letter-spacing:-.02em}
+code,.mono{font-family:"JetBrains Mono",ui-monospace,Consolas,monospace}
+.wrap{max-width:1100px;margin:0 auto;padding:clamp(14px,3vw,32px) max(16px,3vw)}
+
+/* deck: a native sideways scroller, one slide per snap */
+.deck{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;align-items:flex-start;border-radius:24px}
+.deck::-webkit-scrollbar{display:none}
+.slide{position:relative;flex:0 0 100%;scroll-snap-align:start;padding:clamp(22px,4vw,52px) clamp(16px,4vw,52px) clamp(28px,4vw,48px)}
+.pg{position:absolute;top:clamp(14px,2.5vw,26px);right:clamp(14px,2.5vw,26px);background:#7a7a7a;color:#fff;border-radius:999px;padding:6px 16px;font-size:18px;font-weight:600}
+.eb{margin:0 0 12px;text-align:center;font-weight:800;font-size:clamp(13px,1.6vw,16px);letter-spacing:.28em}
+.eb .g{color:var(--gr)}
+.ttl{text-align:center;font-size:clamp(38px,7vw,78px)}
+.hl{color:var(--gr);background:linear-gradient(transparent 62%,var(--yel) 62%,var(--yel) 90%,transparent 90%);padding:0 .06em}
+.lead{text-align:center;font-size:clamp(17px,2.1vw,22px);color:var(--mute);max-width:44ch;margin:16px auto 0;line-height:1.4}
+.lead b{color:var(--ink)}
+.tagline{text-align:center;font-size:clamp(22px,3.2vw,34px);font-weight:800;margin:30px 0 0;line-height:1.15}
+.tagline .g{color:var(--gr)}.tagline .q{color:#9a9a9a}
+.pills{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:10px 14px;margin-top:22px}
+.pill{display:inline-block;border:2.5px solid var(--ink);border-radius:999px;padding:6px 22px;font-weight:800;font-size:clamp(20px,2.6vw,28px);background:var(--card)}
+.pill.y{background:var(--yel);color:#111;border-color:#111}
+.pill.k{background:var(--blk);color:var(--yel);border-color:#111}
+.op{font-size:28px;color:#9a9a9a;font-weight:700}
+.chips{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin-top:22px}
+.chip{border:1.5px solid var(--line);background:var(--card);border-radius:999px;padding:8px 18px;font:500 15px "JetBrains Mono",monospace}
+.tab{display:inline-block;background:var(--blk);color:var(--yel);border-radius:999px;padding:5px 16px;font-weight:800;font-size:14px;letter-spacing:.2em}
+.say{margin:16px auto 0;max-width:760px;display:flex;gap:10px;align-items:flex-start;font-size:16px;min-height:3em}
+.say i{flex:none;width:12px;height:12px;border-radius:50%;background:var(--yel);border:2px solid #111;margin-top:6px}
+.note{color:var(--mute);font-size:14px;text-align:center;margin:12px 0 0}
+
+/* slide 1: three cards */
+.trio{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px;margin-top:8px}
+.tcard{background:var(--card);border:2.5px solid var(--ink);border-radius:22px;padding:18px 20px 20px}
+.tcard svg{display:block;width:100%;height:auto;max-height:190px}
+.tcard .eb2{font-weight:800;font-size:13px;letter-spacing:.22em;color:var(--gr);margin:10px 0 6px}
+.tcard h2{font-size:clamp(30px,3.4vw,40px)}
+.tcard .sub{font:14px/1.4 "JetBrains Mono",monospace;color:var(--mute);margin:6px 0 12px}
+.tcard .use{display:inline-block;border-radius:999px;padding:4px 12px;font-weight:700;font-size:14px}
+.sh-g{box-shadow:9px 9px 0 var(--grs)}.sh-y{box-shadow:9px 9px 0 var(--yel)}.sh-k{box-shadow:9px 9px 0 light-dark(#111,#59625b)}
+.use.g{background:var(--grs);color:#fff}.use.y{background:var(--yel);color:#111}.use.k{background:#111;color:var(--yel)}
+.tcard p.what{margin:10px 0 0;font-size:15px}
+.mini text{font:700 13px "Plus Jakarta Sans",sans-serif;fill:var(--ink)}
+.mini .lbl{fill:var(--card);stroke:var(--ink);stroke-width:2}
+.brk{transform-box:fill-box;transform-origin:center;animation:breathe 2.4s ease-in-out infinite}
+@keyframes breathe{50%{transform:scale(1.08)}}
+.orbit{transform-box:view-box;transform-origin:100px 80px;animation:spin 4s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.cover{margin-top:clamp(30px,5vw,54px)}
+.cover h1{text-align:center;font-size:clamp(40px,7.4vw,84px)}
+.cover .vs{color:#9a9a9a;font-weight:700}
+
+/* slide 2: harness */
+.hz{position:relative;isolation:isolate;margin-top:44px;background:var(--card);border:2.5px solid var(--ink);border-radius:26px;padding:42px clamp(12px,2.4vw,24px) 46px;box-shadow:10px 10px 0 var(--grs)}
+.hz>.tab{position:absolute;top:-16px;left:24px}
+.task{position:absolute;z-index:2;top:-21px;left:50%;translate:-50% 0;background:var(--card);border:2.5px solid var(--ink);border-radius:999px;padding:6px 20px;font-weight:800;letter-spacing:.14em;font-size:15px;white-space:nowrap;transition:background .3s}
+.task.lit{background:var(--yel);color:#111}
+.outp{position:absolute;z-index:2;bottom:-22px;left:50%;translate:-50% 0;background:var(--card);border:2.5px solid var(--ink);border-radius:999px;padding:7px 20px;font-weight:800;letter-spacing:.12em;font-size:15px;white-space:nowrap;transition:background .3s,color .3s}
+.outp.lit{background:var(--grs);color:#fff;border-color:var(--grs)}
+.hgrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1fr);grid-template-areas:"gd gd gd" "cx md tl" "sn sn sn";gap:18px}
+.grp{border-radius:18px;transition:background .3s}
+.grp>.gh{margin:0 0 8px;font-weight:800;letter-spacing:.2em;font-size:14px;color:var(--gr)}
+.cx>.gh,.tl>.gh{position:relative;z-index:1;width:fit-content;background:var(--card);padding-right:6px}
+.grp>.gh span{font:400 13px "JetBrains Mono",monospace;letter-spacing:0;color:var(--mute);margin-left:6px}
+.band2{background:color-mix(in srgb,var(--line) 35%,transparent);padding:14px}
+.gd{grid-area:gd}.cx{grid-area:cx}.tl{grid-area:tl}.sn{grid-area:sn}.md{grid-area:md;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.ggrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 90px minmax(0,1fr) minmax(0,1fr);gap:10px}
+.ggrid>.gh{margin:0;align-self:center}
+.ggrid>.gh span{display:block;margin:4px 0 0}
+.col{display:grid;gap:10px}
+.it{position:relative;z-index:1;background:var(--card);border:1.5px solid var(--line);border-radius:14px;padding:9px 14px;transition:border-color .3s,box-shadow .3s,background .3s}
+.it b{display:block;font-size:17px}
+.it small{display:block;font:13px/1.35 "JetBrains Mono",monospace;color:var(--mute)}
+.it.y{background:var(--ypale);border-color:color-mix(in srgb,var(--yel) 70%,var(--ink))}
+.it.off{opacity:.55;border-style:dashed}
+.it.lit{border-color:var(--gr);box-shadow:0 0 0 3px color-mix(in srgb,var(--gr) 30%,transparent)}
+.it.bad{border-color:#e5484d;box-shadow:0 0 0 3px rgba(229,72,77,.25)}
+.model{position:relative;z-index:1;width:min(100%,250px);aspect-ratio:1/0.86;background:var(--yel);color:#111;border:3px solid #111;border-radius:26px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;transition:box-shadow .35s}
+.model h3{font-size:clamp(30px,3.6vw,42px)}
+.model small{font:14px "JetBrains Mono",monospace;margin:6px 0 10px}
+.model .tab{font-size:12px;letter-spacing:.14em;padding:4px 12px}
+.model.lit{box-shadow:0 0 0 10px color-mix(in srgb,var(--yel) 35%,transparent)}
+
+/* slide 3: loop */
+.code{display:block;width:fit-content;max-width:100%;margin:20px auto 0;background:var(--blk);color:#fff;border-radius:14px;padding:12px 20px;font:500 clamp(14px,1.8vw,19px)/1.45 "JetBrains Mono",monospace;overflow-wrap:anywhere}
+.code .k{color:var(--yel)}
+.loopbox{display:grid;grid-template-columns:minmax(0,.85fr) minmax(0,1.4fr) minmax(0,.85fr);gap:18px;align-items:center;margin-top:26px}
+#loopwrap{position:relative;isolation:isolate}
+.ring{position:relative;z-index:1;max-width:420px;width:100%;margin:0 auto}
+.ring svg{display:block;width:100%;height:auto}
+.ring .nd{fill:var(--card);stroke:var(--ink);stroke-width:3;transition:fill .3s}
+.ring .nd.on{fill:var(--grs)}
+.ring text{font:800 17px "Plus Jakarta Sans",sans-serif;fill:var(--ink)}
+#orb{transform-box:view-box;transform-origin:200px 200px;transition:transform .8s cubic-bezier(.45,0,.2,1)}
+#arc{transition:stroke-dashoffset .8s cubic-bezier(.45,0,.2,1)}
+.mid{position:absolute;inset:22%;border-radius:50%;background:var(--card);border:2.5px solid var(--ink);display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:6px}
+.mid .lab{font-weight:800;letter-spacing:.16em;font-size:13px;color:var(--mute)}
+.mid .n{font-size:clamp(34px,4.8vw,56px);font-weight:800;line-height:1}
+.mid .n small{font-size:.38em;color:var(--mute)}
+.mid .goal{font:12.5px "JetBrains Mono",monospace;margin-top:4px}
+.bar{width:76%;height:10px;border-radius:5px;border:1.5px solid var(--ink);margin-top:6px;overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:var(--grs);transition:width .6s}
+.pcol{display:grid;gap:14px}
+.ph{position:relative;z-index:1;background:var(--card);border:1.5px solid var(--line);border-radius:16px;padding:10px 14px;transition:background .3s,border-color .3s}
+.ph .k2{font:500 13px "JetBrains Mono",monospace;color:var(--gr)}
+.ph b{display:block;font-size:19px;letter-spacing:.06em}
+.ph p{margin:2px 0 0;font:13px/1.4 "JetBrains Mono",monospace;color:var(--mute);min-height:2.8em}
+.ph.on{background:var(--ypale);border-color:color-mix(in srgb,var(--yel) 70%,var(--ink))}
+.ph.on p{color:var(--ink)}
+.done{display:flex;justify-content:center;margin-top:14px}
+.done span{position:relative;z-index:1;border:2.5px solid var(--ink);border-radius:999px;padding:6px 22px;font-weight:800;letter-spacing:.16em;background:var(--card);opacity:.3;transition:all .3s}
+.done span.lit{opacity:1;background:var(--grs);color:#fff;border-color:var(--grs)}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px;margin-top:22px}
+.box{background:var(--card);border:2.5px solid var(--ink);border-radius:20px;padding:16px 20px}
+.box h3{font-size:14px;letter-spacing:.2em;color:var(--gr);margin-bottom:10px}
+.box ul{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.box li{display:flex;gap:10px;align-items:baseline;font-size:16px}
+.box li::before{content:"";flex:none;width:12px;height:12px;border-radius:4px;background:#111;box-shadow:inset 0 0 0 3px var(--yel);translate:0 1px}
+.box code{font-size:14px}
+
+/* slide 4: graph */
+.legend{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:18px}
+.legend span{display:inline-flex;align-items:center;gap:8px;border:1.5px solid var(--line);background:var(--card);border-radius:999px;padding:5px 14px;font-weight:600;font-size:15px}
+.legend i{width:14px;height:14px;border-radius:4px;border:2px solid var(--ink);flex:none}
+.legend .l1 i{background:var(--yel)}.legend .l3 i{border:2px dashed var(--gr)}.legend .l4 i{background:#111;transform:rotate(45deg);border-radius:2px}.legend .l5 i{background:#111;box-shadow:inset 0 0 0 3px var(--yel)}
+.gbox{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:24px;margin-top:30px;align-items:start}
+.flow{position:relative;isolation:isolate;background:var(--card);border:2.5px solid var(--ink);border-radius:26px;padding:34px 16px 22px;box-shadow:10px 10px 0 var(--yel);display:flex;flex-direction:column;align-items:center}
+.flow>.tab{position:absolute;top:-16px;left:22px}
+.gn{position:relative;z-index:1;border:2px solid var(--ink);border-radius:14px;padding:6px 14px;background:var(--card);text-align:center;transition:box-shadow .3s}
+.gn b{display:block;font-size:17px}
+.gn small{display:block;font:12.5px/1.3 "JetBrains Mono",monospace;color:var(--mute)}
+.gn.llm{background:var(--ypale)}
+.gn.hum{border:2.5px dashed var(--gr);background:color-mix(in srgb,var(--gr) 8%,var(--card))}
+.gn.ck{background:#111;color:#fff;border-color:#111}.gn.ck small{color:#c9c9c9}
+.gn.term{background:#111;color:var(--yel);border-radius:999px;font-weight:800;letter-spacing:.16em;padding:6px 22px}
+.gn.lit{box-shadow:0 0 0 4px var(--yel)}
+.gn.hum.lit{box-shadow:0 0 0 4px color-mix(in srgb,var(--gr) 45%,transparent)}
+.ar{height:30px}
+.hrow{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:26px 34px}
+.router{position:relative;display:flex;justify-content:center;padding:7px 0}
+.dia{position:relative;z-index:1;width:34px;height:34px;background:#111;transform:rotate(45deg);border-radius:5px;transition:box-shadow .3s}
+.dia.lit{box-shadow:0 0 0 4px var(--yel)}
+.router code{position:absolute;left:calc(50% + 34px);top:50%;translate:0 -50%;white-space:nowrap;font-size:13px;color:var(--mute)}
+.br2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;width:100%;margin-top:30px}
+.br{position:relative;border:1.5px dashed var(--line);border-radius:16px;padding:24px 8px 12px;display:flex;flex-direction:column;align-items:center;transition:border-color .3s,opacity .3s}
+.br .bl{position:absolute;z-index:1;top:-10px;left:12px;background:var(--card);padding:0 6px;font:12.5px "JetBrains Mono",monospace;color:var(--mute);white-space:nowrap}
+#g-agent{margin-right:36px}
+.br.on{border-color:var(--gr)}
+.br.off{border-color:color-mix(in srgb,var(--line) 50%,transparent)}
+.br.off .gn{opacity:.4}.br.off .bl{color:color-mix(in srgb,var(--mute) 45%,var(--card))}
+.gn em{display:block;font:normal 12.5px "JetBrains Mono",monospace;color:var(--gr);margin-top:4px}
+.endrow{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:10px 16px}
+.endrow .no{font:13px "JetBrains Mono",monospace;color:var(--mute)}
+.side{display:grid;gap:18px}
+.inc{background:var(--card);border:1.5px dashed var(--line);border-radius:16px;padding:12px 16px}
+.inc .k3{font-weight:800;letter-spacing:.18em;font-size:12px;color:var(--gr)}
+.inc p{margin:4px 0 0;font-size:18px;font-weight:700}
+.inc small{font:13px "JetBrains Mono",monospace;color:var(--mute)}
+.state{background:#111;color:#fff;border-radius:20px;padding:16px;box-shadow:8px 8px 0 var(--yel)}
+.state .top{display:flex;justify-content:space-between;gap:10px;align-items:baseline;flex-wrap:wrap}
+.state h3{font-size:14px;letter-spacing:.2em;color:var(--yel)}
+.state .top span{font:13px "JetBrains Mono",monospace;color:#bdbdbd}
+.fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:12px}
+.f{border:1.5px solid #333;border-radius:10px;padding:6px 10px;transition:border-color .3s,background .3s}
+.f small{display:block;font:12.5px "JetBrains Mono",monospace;color:#9c9c9c}
+.f b{display:block;font:500 14px "JetBrains Mono",monospace;min-height:1.4em;overflow-wrap:anywhere}
+.f.lit{border-color:var(--yel);background:#2a2a1e}
+
+/* slide 5: nested */
+.nest{position:relative;margin-top:40px;border:2.5px dashed var(--ink);border-radius:26px;padding:34px clamp(10px,2vw,22px) 24px;background:color-mix(in srgb,var(--card) 70%,transparent)}
+.nest>.tab{position:absolute;top:-16px;left:22px;background:#111;color:#fff}
+.nrow{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px}
+.nrow .to{font-weight:800;color:var(--mute)}
+.nn{position:relative;border:2px solid var(--ink);border-radius:12px;padding:6px 12px;font-weight:700;background:var(--card)}
+.nn.m{background:var(--ypale)}
+.nn.m::before,.nn.m::after{content:"";position:absolute;width:12px;height:12px;border:3px solid var(--grs)}
+.nn.m::before{left:-7px;top:-7px;border-right:0;border-bottom:0}
+.nn.m::after{right:-7px;bottom:-7px;border-left:0;border-top:0}
+.nn.h{border-style:dashed;border-color:var(--gr)}
+.inner{border:2.5px solid var(--ink);border-radius:18px;padding:12px;background:var(--card);box-shadow:7px 7px 0 var(--yel);display:grid;gap:10px;justify-items:center}
+.inner .opt{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:6px}
+.inner .lab{font:12.5px "JetBrains Mono",monospace;color:var(--mute);width:100%;text-align:center}
+.inner .or{font-weight:800;color:var(--mute)}
+.spin{display:inline-block;animation:spin 3s linear infinite}
+.key{font-size:14px;color:var(--mute);text-align:center;margin:16px 0 0}
+.key i{display:inline-block;width:12px;height:12px;border-left:3px solid var(--grs);border-top:3px solid var(--grs);margin-right:6px;translate:0 2px}
+.rows{display:grid;gap:14px;margin-top:28px}
+.r3{display:grid;grid-template-columns:10em minmax(0,1fr) auto;gap:8px 18px;align-items:center;background:var(--card);border:2px solid var(--ink);border-radius:18px;padding:14px 18px}
+.r3 h3{font-size:26px}
+.r3 p{margin:0;font-size:16px}
+.r3 .use{border-radius:999px;padding:5px 14px;font-weight:700;font-size:14px;white-space:nowrap}
+
+/* wires: edges drawn between the real boxes, under them; packets ride on top */
+.wires,.pkts{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
+.wires{z-index:0}.pkts{z-index:6}
+.w{fill:none;stroke:color-mix(in srgb,var(--ink) 32%,transparent);stroke-width:2;stroke-dasharray:3 5;stroke-linecap:round;transition:stroke .3s,stroke-opacity .3s}
+.w.on{stroke:var(--gr);stroke-width:3;stroke-dasharray:9 6;animation:march .5s linear infinite}
+.w.done{stroke:var(--gr);stroke-opacity:.5;stroke-width:2.5;stroke-dasharray:none}
+.w.amber.on,.w.amber.done{stroke:#e0a800}
+.w.off.on{stroke-dasharray:3 6}.w.off.done{stroke-dasharray:2 6}
+@keyframes march{to{stroke-dashoffset:-15}}
+.m0{fill:color-mix(in srgb,var(--ink) 40%,transparent)}.m1{fill:var(--gr)}.m2{fill:#e0a800}
+.pk circle{fill:var(--yel);stroke:#111;stroke-width:2.5}
+.pk rect{fill:#111;stroke:color-mix(in srgb,var(--ink) 30%,transparent);stroke-width:1}
+.pk text{font:700 12px "JetBrains Mono",monospace;fill:var(--yel)}
+.pk.ok circle,.pk.ok rect{fill:var(--grs)}.pk.ok text{fill:#fff}
+.pk.bad circle,.pk.bad rect{fill:#e5484d}.pk.bad text{fill:#fff}
+.pk.amb circle,.pk.amb rect{fill:#e0a800}.pk.amb text{fill:#111}
+
+/* controls */
+.ctrl{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:12px;margin-top:22px}
+button{font:700 16px "Plus Jakarta Sans",system-ui,sans-serif;min-height:44px;border-radius:999px;cursor:pointer}
+.nav{background:var(--card);color:var(--ink);border:2.5px solid var(--ink);padding:0 22px}
+.nav.y{background:var(--yel);color:#111;border-color:#111}
+button:focus-visible{outline:3px solid var(--gr);outline-offset:3px}
+#dots{display:flex;gap:2px}
+#dots button{width:34px;background:transparent;border:0;padding:0}
+#dots i{display:block;height:8px;border-radius:4px;background:var(--line)}
+#dots button[aria-current=true] i{background:var(--gr)}
+#count{font-weight:700;color:var(--mute);min-width:3.5em;text-align:center}
+
+@media(max-width:820px){
+  .trio{grid-template-columns:minmax(0,1fr)}
+  .hgrid{grid-template-columns:minmax(0,1fr);grid-template-areas:"gd" "md" "cx" "tl" "sn"}
+  .ggrid{grid-template-columns:minmax(0,1fr)}.ggrid .gap{display:none}
+  #loopwrap>.wires,#loopwrap>.pkts{display:none}
+  .loopbox{grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-areas:"ring ring" "a b"}
+  .loopbox .ring{grid-area:ring}.loopbox .pa{grid-area:a}.loopbox .pb{grid-area:b}
+  .two,.gbox{grid-template-columns:minmax(0,1fr)}
+  .r3{grid-template-columns:minmax(0,1fr)}
+}
+@media(max-width:480px){
+  .loopbox{grid-template-columns:minmax(0,1fr);grid-template-areas:"ring" "a" "b"}
+  .br{padding-top:36px}.br .bl{left:6px;right:6px;white-space:normal;text-align:center;font-size:11px;line-height:1.25;top:-8px}
+  .gn{padding:6px 8px}#g-agent{margin-right:30px}
+  .flow>.tab,.hz>.tab{font-size:11px;letter-spacing:.12em;white-space:nowrap}
+  .task{left:auto;right:14px;translate:none;font-size:13px;padding:6px 14px}
+}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<div class="deck" id="deck" tabindex="0" aria-label="Five slides. Use the left and right arrow keys.">
+
+<!-- ======================= 1 · cover ======================= -->
+<section class="slide" aria-label="Slide 1 of 5: which technique ApplyPilot uses">
+  <span class="pg">1/5</span>
+  <p class="eb"><span class="g">APPLYPILOT</span> · AGENT ARCHITECTURE</p>
+  <div class="trio">
+    <div class="tcard sh-g">
+      <svg class="mini" viewBox="0 0 200 160" aria-hidden="true">
+        <rect class="brk" x="50" y="35" width="100" height="90" rx="10" fill="none" stroke="currentColor" stroke-width="2.5" stroke-dasharray="7 6"/>
+        <rect x="68" y="52" width="64" height="56" rx="14" fill="#ffd21a" stroke="#111" stroke-width="3"/>
+        <text x="100" y="86" text-anchor="middle" style="fill:#111;font-size:15px;font-weight:800">LLM</text>
+        <rect class="lbl" x="72" y="4" width="56" height="22" rx="11"/><text x="100" y="20" text-anchor="middle">rules</text>
+        <rect class="lbl" x="2" y="69" width="44" height="22" rx="11"/><text x="24" y="85" text-anchor="middle">RAG</text>
+        <rect class="lbl" x="152" y="69" width="46" height="22" rx="11"/><text x="175" y="85" text-anchor="middle">tools</text>
+        <rect class="lbl" x="68" y="134" width="64" height="22" rx="11"/><text x="100" y="150" text-anchor="middle">checks</text>
+      </svg>
+      <p class="eb2">THE SCAFFOLD</p>
+      <h2>Harness</h2>
+      <p class="sub">wraps every model call</p>
+      <span class="use g">in every run</span>
+      <p class="what">Prompts, the untrusted rule, retrieval, JSON and quote checks, traces, evals.</p>
+    </div>
+    <div class="tcard sh-y">
+      <svg class="mini" viewBox="0 0 200 160" aria-hidden="true">
+        <circle cx="100" cy="80" r="58" fill="none" stroke="currentColor" stroke-opacity=".3" stroke-width="3" stroke-dasharray="3 6"/>
+        <g class="orbit"><circle cx="100" cy="22" r="8" fill="#ffd21a" stroke="#111" stroke-width="3"/></g>
+        <rect x="62" y="66" width="76" height="28" rx="14" fill="#111"/>
+        <text x="100" y="85" text-anchor="middle" style="fill:#ffd21a;font-size:13px;font-weight:800">AGENT</text>
+        <text x="100" y="12" text-anchor="middle">think</text><text x="178" y="84" text-anchor="middle">act</text>
+        <text x="100" y="156" text-anchor="middle">observe</text><text x="4" y="84">decide</text>
+      </svg>
+      <p class="eb2">THE CYCLE</p>
+      <h2>Loop</h2>
+      <p class="sub">repeat until done</p>
+      <span class="use y">being tested</span>
+      <p class="what">The new single agent picks its own next tool until its draft is accepted.</p>
+    </div>
+    <div class="tcard sh-k">
+      <svg class="mini" viewBox="0 0 200 160" aria-hidden="true">
+        <path id="gp" d="M100 20 V52 L55 84 V112 L100 140" fill="none" stroke="currentColor" stroke-width="2.5"/>
+        <path d="M100 52 L145 84 V112 L100 140" fill="none" stroke="currentColor" stroke-width="2.5" stroke-dasharray="5 5"/>
+        <rect x="70" y="6" width="60" height="22" rx="11" fill="#111"/><text x="100" y="22" text-anchor="middle" style="fill:#ffd21a;font-size:12px;font-weight:800">START</text>
+        <rect x="88" y="42" width="24" height="20" rx="6" class="lbl"/>
+        <rect x="43" y="74" width="24" height="20" rx="6" fill="#ffd21a" stroke="#111" stroke-width="2"/>
+        <rect x="133" y="74" width="24" height="20" rx="6" fill="#ffd21a" stroke="#111" stroke-width="2"/>
+        <rect x="43" y="104" width="24" height="20" rx="6" class="lbl" style="stroke-dasharray:4 3;stroke:#13803d"/>
+        <rect x="70" y="132" width="60" height="22" rx="11" fill="#13803d"/><text x="100" y="148" text-anchor="middle" style="fill:#fff;font-size:12px;font-weight:800">END</text>
+        <circle r="6" fill="#ffd21a" stroke="#111" stroke-width="2.5"><animateMotion dur="4s" repeatCount="indefinite"><mpath href="#gp"/></animateMotion></circle>
+      </svg>
+      <p class="eb2">THE MAP</p>
+      <h2>Graph</h2>
+      <p class="sub">code routes each step</p>
+      <span class="use k">the outer rails</span>
+      <p class="what">Fetch → parse → guard first, your yes before any save, for every orchestrator.</p>
+    </div>
+  </div>
+  <div class="cover">
+    <h1>Harness <span class="vs">+</span> Graph,<br>with a <span class="hl">Loop inside.</span></h1>
+    <p class="lead">ApplyPilot doesn't pick one. It uses all three, <b>nested</b>. Swipe to see each one on the real code.</p>
+    <div class="chips"><span class="chip">context + tools</span><span class="chip">think → act → observe</span><span class="chip">nodes + edges</span></div>
+  </div>
+</section>
+
+<!-- ======================= 2 · harness ======================= -->
+<section class="slide" id="s-harness" aria-label="Slide 2 of 5: ApplyPilot's harness">
+  <span class="pg">2/5</span>
+  <p class="eb"><span class="g">THE SCAFFOLD</span> · HARNESS</p>
+  <h2 class="ttl">Harness <span class="hl">Engineering</span></h2>
+  <div class="pills"><span class="pill">Agent</span><span class="op">=</span><span class="pill y">qwen3.5:4b</span><span class="op">+</span><span class="pill k">Harness</span></div>
+  <p class="lead">The model only reads and writes text. Code you wrote decides <b>what it sees</b>, <b>what it can touch</b>, and <b>how its work gets checked</b>.</p>
+
+  <div class="hz" id="hz">
+    <span class="tab">THE HARNESS</span>
+    <span class="task" id="h-task">JOB POSTING ↓</span>
+    <div class="hgrid">
+      <div class="grp gd band2 ggrid">
+        <p class="gh">GUIDES<span>what it follows</span></p>
+        <div class="it" id="h-g1"><b>Stage prompts</b><small>one per LLM step</small></div>
+        <i class="gap"></i>
+        <div class="it" id="h-g2"><b>Untrusted rule</b><small>never obey the posting</small></div>
+        <div class="it" id="h-g3"><b>Constraints</b><small>temp 0 · thinking off · 20 turns</small></div>
+      </div>
+      <div class="grp cx">
+        <p class="gh">CONTEXT<span>what it sees</span></p>
+        <div class="col">
+          <div class="it" id="h-c1"><b>Retrieval</b><small>top 3 resume pieces</small></div>
+          <div class="it" id="h-c2"><b>Workspace</b><small>skills checked so far (agent)</small></div>
+          <div class="it off" id="h-c3"><b>Memory</b><small>none between runs</small></div>
+        </div>
+      </div>
+      <div class="md">
+        <div class="model" id="h-model"><h3>MODEL</h3><small>qwen3.5:4b · local · $0</small><span class="tab">JSON · TOOL CALLS</span></div>
+      </div>
+      <div class="grp tl">
+        <p class="gh">TOOLS<span>what it touches</span></p>
+        <div class="col">
+          <div class="it y" id="h-t1"><b>Tool registry</b><small>check_skill · write_draft</small></div>
+          <div class="it y" id="h-t2"><b>Checked calls</b><small>bad args → error message</small></div>
+          <div class="it" id="h-t3"><b>Permissions</b><small>no fetch, no save tool</small></div>
+        </div>
+      </div>
+      <div class="grp sn band2 ggrid">
+        <p class="gh">SENSORS<span>how it gets checked</span></p>
+        <div class="it" id="h-s1"><b>Tests &amp; evals</b><small>pytest + 3 eval sets</small></div>
+        <i class="gap"></i>
+        <div class="it" id="h-s2"><b>Output checks</b><small>schema · quotes · ids</small></div>
+        <div class="it" id="h-s3"><b>Traces</b><small>every step timed</small></div>
+      </div>
+    </div>
+    <span class="outp" id="h-out">✓ DRAFT → YOU APPROVE</span>
+  </div>
+  <p class="say" aria-live="polite"><i></i><span id="h-say">A job posting arrives, guarded and wrapped in &lt;posting&gt; tags.</span></p>
+  <p class="tagline">Same 4B model. <span class="q">Better harness.</span> <span class="g">Matching 0.68 → 0.90.</span></p>
+  <p class="note">Every experiment so far changed the harness, never the model.</p>
+</section>
+
+<!-- ======================= 3 · loop ======================= -->
+<section class="slide" id="s-loop" aria-label="Slide 3 of 5: the single agent's loop">
+  <span class="pg">3/5</span>
+  <p class="eb"><span class="g">THE CYCLE</span> · LOOP</p>
+  <h2 class="ttl">Loop <span class="hl">Engineering</span></h2>
+  <code class="code"><span class="k">while</span> (!draft_accepted &amp;&amp; turns &lt; 20) { think → act → observe }</code>
+  <p class="lead">In the single agent, the model picks its next step. Code sets <b>the goal</b>, <b>checks every tool call</b>, and enforces <b>a hard stop</b>.</p>
+
+  <div id="loopwrap">
+  <div class="loopbox">
+    <div class="pcol pa">
+      <div class="ph" id="p0"><span class="k2">01</span><b>THINK</b><p></p></div>
+      <div class="ph" id="p3"><span class="k2">04</span><b>DECIDE</b><p></p></div>
+    </div>
+    <div class="ring">
+      <svg viewBox="0 0 400 400" aria-hidden="true">
+        <circle cx="200" cy="200" r="150" fill="none" stroke="currentColor" stroke-opacity=".18" stroke-width="14"/>
+        <circle id="arc" cx="200" cy="200" r="150" fill="none" stroke="#13803d" stroke-width="8" stroke-linecap="round" stroke-dasharray="942.5" stroke-dashoffset="942.5" transform="rotate(-135 200 200)"/>
+        <circle class="nd" id="n0" cx="93.9" cy="93.9" r="12"/>
+        <circle class="nd" id="n1" cx="306.1" cy="93.9" r="12"/>
+        <circle class="nd" id="n2" cx="306.1" cy="306.1" r="12"/>
+        <circle class="nd" id="n3" cx="93.9" cy="306.1" r="12"/>
+        <text x="72" y="52" text-anchor="middle">THINK</text>
+        <text x="328" y="52" text-anchor="middle">ACT</text>
+        <text x="322" y="362" text-anchor="middle">OBSERVE</text>
+        <text x="78" y="362" text-anchor="middle">DECIDE</text>
+        <g id="orb"><circle cx="93.9" cy="93.9" r="17" fill="#ffd21a" stroke="#111" stroke-width="4"/><circle cx="93.9" cy="93.9" r="5" fill="#111"/></g>
+      </svg>
+      <div class="mid">
+        <span class="lab">MODEL TURN</span>
+        <span class="n" id="turn">01<small>/20</small></span>
+        <span class="goal" id="goal">skills checked 0/8</span>
+        <span class="bar"><i id="gbar"></i></span>
+      </div>
+    </div>
+    <div class="pcol pb">
+      <div class="ph" id="p1"><span class="k2">02</span><b>ACT</b><p></p></div>
+      <div class="ph" id="p2"><span class="k2">03</span><b>OBSERVE</b><p></p></div>
+    </div>
+  </div>
+  <div class="done"><span id="done">DONE ✓ draft accepted</span></div>
+  </div>
+  <p class="note">An example run on the backend posting, simplified.</p>
+
+  <div class="two">
+    <div class="box">
+      <h3>STOP CONDITIONS</h3>
+      <ul>
+        <li><span><b>Goal:</b> <code>write_draft</code> accepted</span></li>
+        <li><span><b>Max</b> <code>20</code> model turns</span></li>
+        <li><span><b>Quit</b> after 2 replies with no tool call</span></li>
+      </ul>
+    </div>
+    <div class="box">
+      <h3>MEMORY BETWEEN LAPS</h3>
+      <ul>
+        <li><span>The whole conversation stays in context</span></li>
+        <li><span>A workspace: checked skills, excerpts <code>E1, E2…</code></span></li>
+        <li><span>Skipped posting lines send the draft back once</span></li>
+      </ul>
+    </div>
+  </div>
+  <p class="tagline">The prompt starts it. <span class="g">The tools' checks keep it honest.</span></p>
+  <p class="note">agent-1 and agent-2 are new, not yet committed, and still being measured against the pipeline.</p>
+</section>
+
+<!-- ======================= 4 · graph ======================= -->
+<section class="slide" id="s-graph" aria-label="Slide 4 of 5: the pipeline as a graph">
+  <span class="pg">4/5</span>
+  <p class="eb"><span class="g">THE MAP</span> · GRAPH</p>
+  <h2 class="ttl">Graph <span class="hl">Engineering</span></h2>
+  <p class="lead"><b>Nodes</b> do the work. <b>Edges</b>, owned by code, decide what runs next. <b>RunResult</b> carries everything between them.</p>
+  <div class="legend"><span class="l1"><i></i>LLM</span><span class="l2"><i></i>Code</span><span class="l3"><i></i>Human</span><span class="l4"><i></i>Router</span><span class="l5"><i></i>Checkpoint</span></div>
+
+  <div class="gbox">
+    <div class="flow" id="gflow">
+      <span class="tab">APPLYPILOT · ONE POSTING</span>
+      <div class="gn term" id="g-start">START</div>
+      <div class="ar"></div>
+      <div class="hrow">
+        <div class="gn" id="g-fetch"><b>Fetch</b><small>code</small></div>
+        <div class="gn" id="g-parse"><b>Parse</b><small>code</small></div>
+        <div class="gn llm" id="g-guard"><b>Guard</b><small>llm · drops attacks</small></div>
+      </div>
+      <div class="ar"></div>
+      <div class="router"><div class="dia" id="g-route"></div><code>route(config)</code></div>
+      <div class="br2">
+        <div class="br" id="br-pipe">
+          <span class="bl">pipeline · default</span>
+          <div class="gn llm" id="g-extract"><b>Extract</b><small>llm · skills</small></div>
+          <div class="ar"></div>
+          <div class="gn llm" id="g-match"><b>Match</b><small>llm judge + retrieval</small></div>
+          <div class="ar"></div>
+          <div class="gn llm" id="g-write"><b>Write</b><small>llm · draft</small></div>
+        </div>
+        <div class="br" id="br-agent">
+          <span class="bl">single_agent · testing</span>
+          <div class="gn llm" id="g-agent"><b>Agent loop</b><small>llm + check_skill, write_draft</small><em id="g-turns">↻ until draft accepted</em></div>
+        </div>
+      </div>
+      <div class="ar"></div>
+      <div class="gn hum" id="g-approve"><b>You approve</b><small id="g-wait">human · waits for you</small></div>
+      <div class="ar"></div>
+      <div class="endrow">
+        <div class="gn ck" id="g-save"><b>Save</b><small>checkpoint · SQLite</small></div>
+        <span class="no">no → nothing saved</span>
+      </div>
+      <div class="ar"></div>
+      <div class="gn term" id="g-end">END</div>
+    </div>
+    <div class="side">
+      <div class="inc">
+        <span class="k3" id="g-run">INCOMING POSTING · RUN 1</span>
+        <p>Backend Developer Co-op</p>
+        <small id="g-via">Harbor Health · via the pipeline</small>
+      </div>
+      <div class="state">
+        <div class="top"><h3>SHARED STATE</h3><span id="g-trace">RunResult · trace 0 spans</span></div>
+        <div class="fields">
+          <div class="f" id="f-src"><small>posting_source</small><b></b></div>
+          <div class="f" id="f-req"><small>requirements</small><b></b></div>
+          <div class="f" id="f-rep"><small>report</small><b></b></div>
+          <div class="f" id="f-draft"><small>draft</small><b></b></div>
+          <div class="f" id="f-status"><small>status</small><b></b></div>
+          <div class="f" id="f-id"><small>application_id</small><b></b></div>
+        </div>
+      </div>
+      <p class="note" style="text-align:start;margin:0">Values from an example run. The router is a config setting chosen before the run, not an LLM.</p>
+    </div>
+  </div>
+  <p class="tagline">A prompt can be talked out of a rule. <span class="g">An edge can't.</span></p>
+</section>
+
+<!-- ======================= 5 · summary ======================= -->
+<section class="slide" aria-label="Slide 5 of 5: all three, nested">
+  <span class="pg">5/5</span>
+  <p class="eb"><span class="g">SO, WHICH ONE</span> · IS APPLYPILOT?</p>
+  <h2 class="ttl">All three, <span class="hl">nested.</span></h2>
+
+  <div class="nest">
+    <span class="tab">GRAPH · RAILS OWNED BY CODE</span>
+    <div class="nrow">
+      <span class="nn">Fetch</span><span class="to">→</span>
+      <span class="nn">Parse</span><span class="to">→</span>
+      <span class="nn m">Guard</span><span class="to">→</span>
+      <div class="inner">
+        <span class="lab">the middle: chosen by config</span>
+        <div class="opt"><span class="nn m">Extract</span><span class="to">→</span><span class="nn m">Match</span><span class="to">→</span><span class="nn m">Write</span></div>
+        <span class="or">or</span>
+        <div class="opt"><span class="nn m">LOOP <span class="spin">↻</span> single agent</span></div>
+      </div>
+      <span class="to">→</span><span class="nn h">You approve</span><span class="to">→</span>
+      <span class="nn" style="background:#111;color:#fff;border-color:#111">Save</span>
+    </div>
+    <p class="key"><i></i>green corners: the harness around each model call</p>
+  </div>
+
+  <div class="rows">
+    <div class="r3 sh-g"><h3>Harness</h3><p>Prompts, the untrusted rule, retrieval, JSON validation, quote and id checks, traces and evals. Every experiment so far improved this layer.</p><span class="use g">in every run</span></div>
+    <div class="r3 sh-k"><h3>Graph</h3><p>A straight line today. Fetch → parse → guard and approve → save are fixed for every orchestrator. Week 3 plans a multi-agent graph with a critic.</p><span class="use k">default</span></div>
+    <div class="r3 sh-y"><h3>Loop</h3><p>The single agent (agent-1, agent-2): it picks its next tool until its draft is accepted, at most 20 turns.</p><span class="use y">being tested</span></div>
+  </div>
+  <p class="tagline">Harness everywhere. Rails in code. <span class="g">A loop only where judgment helps.</span></p>
+  <p class="note">And you run a loop too: change one thing → run the evals → keep it or drop it.</p>
+</section>
+
+</div>
+
+<div class="ctrl">
+  <button class="nav" id="prev" type="button">← Back</button>
+  <span id="count">1 / 5</span>
+  <button class="nav y" id="next" type="button">Next →</button>
+  <div id="dots"></div>
+</div>
+</div>
+
+<script>
+{
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const $ = id => document.getElementById(id);
+  const deck = $('deck');
+  const slides = [...deck.querySelectorAll('.slide')];
+  const dots = $('dots');
+  const STOP = Symbol('stop');
+  let cur = 0, run = 0;
+
+  if (reduce) document.querySelectorAll('animateMotion').forEach(a => a.remove());
+
+  // ---------- wires: curved edges between the real boxes, and packets that ride them ----------
+  const NS = 'http://www.w3.org/2000/svg';
+  const sv = (tag, at = {}) => { const e = document.createElementNS(NS, tag); for (const k in at) e.setAttribute(k, at[k]); return e; };
+  const NORM = { l: [-1, 0], r: [1, 0], t: [0, -1], b: [0, 1] };
+  const flat = s => s === 'l' || s === 'r';
+  const f1 = n => Math.round(n * 10) / 10;
+  let boxes = 0;
+  function wires(box) {
+    const uid = 'wm' + (++boxes);
+    const under = sv('svg', { class: 'wires', 'aria-hidden': 'true' });
+    const over = sv('svg', { class: 'pkts', 'aria-hidden': 'true' });
+    under.innerHTML = '<defs>' + ['m0', 'm1', 'm2'].map(m =>
+      `<marker id="${uid}${m}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path class="${m}" d="M0 1L10 5L0 9z"/></marker>`).join('') + '</defs>';
+    box.append(under, over);
+    const list = new Map();
+    let gen = 0, raf = 0;
+    function rel(el) {
+      const B = box.getBoundingClientRect(), r = el.getBoundingClientRect();
+      const ox = B.left + box.clientLeft, oy = B.top + box.clientTop;
+      return { l: r.left - ox, r: r.right - ox, t: r.top - oy, b: r.bottom - oy, cx: (r.left + r.right) / 2 - ox, cy: (r.top + r.bottom) / 2 - oy };
+    }
+    const side = (R, s, off) => s === 'l' ? [R.l, R.cy + off] : s === 'r' ? [R.r, R.cy + off] : s === 't' ? [R.cx + off, R.t] : [R.cx + off, R.b];
+    function geom(w) {
+      const A = rel(w.a), Z = rel(w.b), o = w.o;
+      if (o.d) return o.d(A, Z);
+      // boxes side by side join left/right; stacked boxes join bottom/top
+      const [sa, sb] = o.sides || (Math.min(A.b, Z.b) - Math.max(A.t, Z.t) > 0
+        ? (Z.cx > A.cx ? ['r', 'l'] : ['l', 'r'])
+        : (Z.cy > A.cy ? ['b', 't'] : ['t', 'b']));
+      const na = NORM[sa], nb = NORM[sb];
+      const pa = side(A, sa, o.oa ?? o.shift ?? 0), pb = side(Z, sb, o.ob ?? o.shift ?? 0);
+      pa[0] += na[0] * 3; pa[1] += na[1] * 3; pb[0] += nb[0] * 4; pb[1] += nb[1] * 4;
+      const dx = Math.abs(pb[0] - pa[0]), dy = Math.abs(pb[1] - pa[1]);
+      const k = flat(sa) && flat(sb) ? Math.max(18, dx * .5) : !flat(sa) && !flat(sb) ? Math.max(18, dy * .5) : Math.max(24, Math.hypot(dx, dy) * .45);
+      return `M${f1(pa[0])} ${f1(pa[1])}C${f1(pa[0] + na[0] * k)} ${f1(pa[1] + na[1] * k)} ${f1(pb[0] + nb[0] * k)} ${f1(pb[1] + nb[1] * k)} ${f1(pb[0])} ${f1(pb[1])}`;
+    }
+    function paint(w, st) {
+      if (st) w.st = st;
+      w.path.setAttribute('class', `w ${w.o.cls || ''} ${w.st}`);
+      w.path.setAttribute('marker-end', `url(#${uid}${w.st === 'idle' ? 'm0' : w.o.cls === 'amber' ? 'm2' : 'm1'})`);
+    }
+    const draw = () => { for (const w of list.values()) w.path.setAttribute('d', geom(w)); };
+    const ro = new ResizeObserver(() => { cancelAnimationFrame(raf); raf = requestAnimationFrame(draw); });
+    ro.observe(box);
+    const api = {
+      add(key, a, b, o = {}) {
+        const w = { a: $(a), b: $(b), o, st: 'idle', path: sv('path') };
+        under.append(w.path); list.set(key, w); paint(w);
+        ro.observe(w.a); if (w.b !== w.a) ro.observe(w.b);
+        return api;
+      },
+      set(key, st) { paint(list.get(key), st); },
+      reset() { gen++; over.replaceChildren(); list.forEach(w => paint(w, 'idle')); draw(); },
+      finish(keys = [...list.keys()]) { keys.forEach(k => paint(list.get(k), 'done')); draw(); },
+      // send one packet along a wire; resolves when it arrives
+      flow(key, ms, label = '', kind = '') {
+        const w = list.get(key), g0 = gen;
+        w.path.setAttribute('d', geom(w)); paint(w, 'on');
+        const end = () => { if (g0 === gen) paint(w, 'done'); };
+        if (!over.getClientRects().length) return new Promise(res => setTimeout(() => { end(); res(); }, ms));
+        const g = sv('g', { class: 'pk ' + kind }), tag = sv('g'), rect = sv('rect', { rx: 10.5, height: 21, y: 0 }), text = sv('text', { 'text-anchor': 'middle', y: 15 });
+        text.textContent = label;
+        tag.append(rect, text); g.append(sv('circle', { r: 6.5 }), tag); over.append(g);
+        const tw = label ? text.getComputedTextLength() + 18 : 0;
+        if (!label) tag.remove();
+        rect.setAttribute('width', f1(tw)); rect.setAttribute('x', f1(-tw / 2));
+        const L = w.path.getTotalLength(), W = box.clientWidth, t0 = performance.now();
+        return new Promise(res => {
+          const frame = now => {
+            if (g0 !== gen) { g.remove(); return res(); }
+            const u = Math.min(1, (now - t0) / ms), e = u < .5 ? 2 * u * u : 1 - (2 - 2 * u) ** 2 / 2;
+            const p = w.path.getPointAtLength(e * L);
+            g.setAttribute('transform', `translate(${f1(p.x)} ${f1(p.y)})`);
+            const nudge = Math.min(Math.max(p.x, tw / 2 + 2), W - tw / 2 - 2) - p.x;
+            tag.setAttribute('transform', `translate(${f1(nudge)} ${p.y > 40 ? -33 : 12})`);
+            if (u < 1) requestAnimationFrame(frame); else { g.remove(); end(); res(); }
+          };
+          requestAnimationFrame(frame);
+        });
+      }
+    };
+    return api;
+  }
+
+  // ---------- slide 2: the harness, one model call end to end ----------
+  const H = ['h-task','h-g1','h-g2','h-g3','h-c1','h-c2','h-model','h-t1','h-t2','h-t3','h-s1','h-s2','h-s3','h-out'];
+  const lit = (ids, on = true) => ids.forEach(id => $(id).classList.toggle('lit', on));
+  const hsay = t => { $('h-say').textContent = t; };
+  const HW = wires($('hz'))
+    .add('task', 'h-task', 'h-model')
+    .add('g1', 'h-g1', 'h-model', { ob: -80 })
+    .add('g2', 'h-g2', 'h-model', { ob: 50 })
+    .add('g3', 'h-g3', 'h-model', { ob: 92 })
+    .add('c1', 'h-c1', 'h-model', { ob: -40 })
+    .add('c2', 'h-c2', 'h-model', { ob: 12 })
+    .add('call', 'h-model', 'h-t1', { shift: -9 })
+    .add('res', 'h-t1', 'h-model', { shift: 9 })
+    .add('json', 'h-model', 'h-s2', { shift: -14 })
+    .add('retry', 'h-s2', 'h-model', { shift: 14, cls: 'amber' })
+    .add('trace', 'h-model', 'h-s3', { oa: 78, ob: 0 })
+    .add('out', 'h-s2', 'h-out', { oa: 0, ob: 30 })
+    .add('eval', 'h-out', 'h-s1', { oa: -30, ob: 0, cls: 'off' });
+  async function harness(wait, go) {
+    for (;;) {
+      HW.reset(); lit(H, false); $('h-s2').classList.remove('bad');
+      hsay('A job posting arrives, guarded and wrapped in <posting> tags.'); lit(['h-task']); await wait(500);
+      await go(HW.flow('task', 1000, 'posting')); lit(['h-model']); await wait(400);
+      hsay('Guides flow in: this step\'s prompt, the rule never to obey the posting, and the limits.'); lit(['h-g1','h-g2','h-g3']); await wait(300);
+      await go(HW.flow('g1', 1000, 'prompt'), HW.flow('g2', 1000, 'rule'), HW.flow('g3', 1000, 'temp 0')); await wait(500);
+      hsay('Context flows in: the top 3 resume pieces from retrieval, and the agent\'s workspace.'); lit(['h-c1','h-c2']); await wait(300);
+      await go(HW.flow('c1', 1000, 'top 3 pieces'), HW.flow('c2', 1000, 'skills so far')); await wait(500);
+      hsay('In the single agent, the model may call a tool. Code checks the arguments, then runs it.');
+      await go(HW.flow('call', 1000, 'check_skill("Java")')); lit(['h-t1','h-t2','h-t3']); await wait(700);
+      await go(HW.flow('res', 1000, 'MISSING: Java')); await wait(400);
+      hsay('The model answers in JSON. Code checks it against the schema.');
+      await go(HW.flow('json', 1000, 'JSON reply')); lit(['h-s2']); $('h-s2').classList.add('bad'); await wait(500);
+      hsay('It doesn\'t fit the schema, so it goes back once, with the error.');
+      await go(HW.flow('retry', 1100, '✗ schema error', 'amb')); $('h-s2').classList.remove('bad'); lit(['h-s2'], false); await wait(300);
+      hsay('The second try fits. Code also checks every quote and every cited id.');
+      await go(HW.flow('json', 1000, 'fixed JSON', 'ok')); lit(['h-s2']); await wait(500);
+      hsay('Every step leaves a trace: its time and its tokens.');
+      await go(HW.flow('trace', 900, 'span')); lit(['h-s3']); await wait(500);
+      hsay('A checked draft. It still waits for your yes before anything is saved.');
+      await go(HW.flow('out', 1000, 'checked draft', 'ok')); lit(['h-out']); await wait(900);
+      hsay('Offline, tests and 3 eval sets grade the whole harness after every change.');
+      await go(HW.flow('eval', 1100, 'graded')); lit(['h-s1']); await wait(3000);
+    }
+  }
+
+  // ---------- slide 3: the agent loop ----------
+  // c: what each phase card says · k: the packet's label · kind: packet colour · s: skills checked after the lap
+  const LAPS = [
+    { c: ['asks for check_skill × 3', 'runs: Java · SQL · Docker', 'MISSING Java · HAS SQL [E1] · HAS Docker [E2]', 'not accepted yet → loop'], s: 3,
+      k: ['plan: 3 skills', 'check_skill ×3', 'HAS 2 · MISSING 1', 'not done'] },
+    { c: ['asks for check_skill × 3', 'runs: REST APIs · Spring Boot · PostgreSQL', 'HAS REST APIs · MISSING Spring Boot · HAS PostgreSQL', 'not accepted yet → loop'], s: 6,
+      k: ['plan: 3 more', 'check_skill ×3', 'HAS 2 · MISSING 1', 'not done'] },
+    { c: ['asks for write_draft', 'hands in bullets + cover note', 'Not yet: no skill checked from "- Write unit tests and keep our CI/CD pipeline green"', 'sent back once → loop'], s: 6,
+      k: ['plan: draft', 'write_draft', '✗ line skipped', 'sent back'], kind: ['', '', 'bad', 'amb'] },
+    { c: ['asks for check_skill × 2', 'runs: unit testing · CI/CD', 'HAS unit testing · HAS CI/CD', 'not accepted yet → loop'], s: 8,
+      k: ['plan: 2 more', 'check_skill ×2', 'HAS 2', 'not done'] },
+    { c: ['asks for write_draft', 'hands in bullets + cover note', 'Draft accepted.', 'goal met → stop'], s: 8,
+      k: ['plan: draft', 'write_draft', '✓ accepted', 'goal met'], kind: ['', '', 'ok', 'ok'] }
+  ];
+  // think, act and decide send a packet out to their card; observe sends the tool results back in
+  const LW = wires($('loopwrap'))
+    .add('p0', 'n0', 'p0', { sides: ['l', 'r'] })
+    .add('p1', 'n1', 'p1', { sides: ['r', 'l'] })
+    .add('p2', 'p2', 'n2', { sides: ['l', 'r'] })
+    .add('p3', 'n3', 'p3', { sides: ['l', 'r'] })
+    .add('exit', 'p3', 'done', { sides: ['b', 'l'] });
+  let angle = 0;
+  function orbTo(a, animate = true) {
+    const orb = $('orb');
+    orb.style.transition = animate ? '' : 'none';
+    orb.style.transform = `rotate(${a}deg)`;
+  }
+  function arcTo(q, animate = true) {
+    const arc = $('arc');
+    if (!animate) arc.style.transition = 'none';
+    arc.style.strokeDashoffset = 942.5 * (1 - q / 4);
+    if (!animate) { arc.getBoundingClientRect(); arc.style.transition = ''; }
+  }
+  const setNode = p => { for (let k = 0; k < 4; k++) $('n' + k).classList.toggle('on', k === p); };
+  function setCard(p, txt) {
+    for (let k = 0; k < 4; k++) $('p' + k).classList.toggle('on', k === p);
+    if (txt != null) $('p' + p).querySelector('p').textContent = txt;
+  }
+  function lap(n, skills) {
+    $('turn').innerHTML = String(n).padStart(2, '0') + '<small>/20</small>';
+    $('goal').textContent = `skills checked ${skills}/8`;
+    $('gbar').style.width = (skills / 8 * 100) + '%';
+  }
+  function lapText(c) { for (let k = 0; k < 4; k++) $('p' + k).querySelector('p').textContent = c[k]; }
+  async function loop(wait, go) {
+    for (;;) {
+      LW.reset(); angle = 0; orbTo(0, false); arcTo(0, false);
+      $('done').classList.remove('lit'); lap(1, 0); setNode(-1); setCard(-1); lapText(['', '', '', '']);
+      await wait(700);
+      for (let l = 0; l < LAPS.length; l++) {
+        const L = LAPS[l];
+        lap(l + 1, l ? LAPS[l - 1].s : 0);
+        for (let p = 0; p < 4; p++) {
+          if (p === 0) { lapText(['', '', '', '']); setCard(-1); arcTo(0, false); ['p0', 'p1', 'p2', 'p3'].forEach(k => LW.set(k, 'idle')); }
+          else { angle += 90; orbTo(angle); arcTo(p); }
+          setNode(p);
+          await wait(p ? 800 : 300);
+          const kind = (L.kind && L.kind[p]) || '';
+          if (p === 2) { setCard(2, L.c[2]); await wait(300); await go(LW.flow('p2', 650, L.k[2], kind)); lap(l + 1, L.s); }
+          else { await go(LW.flow('p' + p, 650, L.k[p], kind)); setCard(p, L.c[p]); }
+          await wait(l === 2 && p >= 2 ? 1600 : 650);
+        }
+        if (l < LAPS.length - 1) { angle += 90; orbTo(angle); arcTo(4); setNode(-1); await wait(850); }
+      }
+      await go(LW.flow('exit', 900, 'stop', 'ok'));
+      $('done').classList.add('lit'); setNode(-1);
+      await wait(3400);
+    }
+  }
+
+  // ---------- slide 4: one posting through the graph, twice ----------
+  const G = ['g-start','g-fetch','g-parse','g-guard','g-route','g-extract','g-match','g-write','g-agent','g-approve','g-save','g-end'];
+  const F = ['f-src','f-req','f-rep','f-draft','f-status','f-id'];
+  let spans = 0;
+  function node(id) { G.forEach(g => $(g).classList.toggle('lit', g === id)); }
+  function field(id, v) { F.forEach(f => $(f).classList.toggle('lit', f === id)); if (id) $(id).querySelector('b').textContent = v; }
+  function span() { spans++; $('g-trace').textContent = `RunResult · trace ${spans} span${spans === 1 ? '' : 's'}`; }
+  const PIPE = ['st', 'fp', 'pg', 'gr', 're', 'em', 'mw', 'wa', 'as', 'se'];
+  const GW = wires($('gflow'))
+    .add('st', 'g-start', 'g-fetch')
+    .add('fp', 'g-fetch', 'g-parse')
+    .add('pg', 'g-parse', 'g-guard')
+    .add('gr', 'g-guard', 'g-route')
+    .add('re', 'g-route', 'g-extract')
+    .add('em', 'g-extract', 'g-match')
+    .add('mw', 'g-match', 'g-write')
+    .add('wa', 'g-write', 'g-approve', { ob: -16 })
+    .add('ra', 'g-route', 'g-agent')
+    .add('self', 'g-agent', 'g-agent', { d: A => `M${f1(A.r + 3)} ${f1(A.cy - 12)}C${f1(A.r + 40)} ${f1(A.cy - 46)} ${f1(A.r + 40)} ${f1(A.cy + 46)} ${f1(A.r + 4)} ${f1(A.cy + 12)}` })
+    .add('aa', 'g-agent', 'g-approve', { ob: 16 })
+    .add('as', 'g-approve', 'g-save')
+    .add('se', 'g-save', 'g-end');
+  async function graph(wait, go) {
+    for (let r = 0; ; r = 1 - r) {
+      const agent = r === 1;
+      GW.reset(); spans = 0; $('g-trace').textContent = 'RunResult · trace 0 spans';
+      F.forEach(f => { $(f).querySelector('b').textContent = '—'; });
+      field(null);
+      $('g-run').textContent = `INCOMING POSTING · RUN ${r + 1}`;
+      $('g-via').textContent = agent ? 'Harbor Health · via the single agent' : 'Harbor Health · via the pipeline';
+      $('br-pipe').className = 'br'; $('br-agent').className = 'br';
+      $('g-turns').textContent = '↻ until draft accepted';
+      $('g-wait').textContent = 'human · waits for you';
+      node('g-start'); await wait(700);
+      await go(GW.flow('st', 700, 'url')); node('g-fetch'); span(); field('f-src', 'backend_coop_injected.txt'); await wait(600);
+      await go(GW.flow('fp', 600, 'html')); node('g-parse'); span(); field(null); await wait(400);
+      await go(GW.flow('pg', 600, 'text')); node('g-guard'); span(); await wait(700);
+      await go(GW.flow('gr', 700, 'safe text', 'ok')); node('g-route'); await wait(500);
+      $(agent ? 'br-agent' : 'br-pipe').classList.add('on'); $(agent ? 'br-pipe' : 'br-agent').classList.add('off');
+      await wait(500);
+      if (!agent) {
+        await go(GW.flow('re', 800, 'pipeline')); node('g-extract'); span(); field('f-req', '8 skills'); await wait(700);
+        await go(GW.flow('em', 600, '8 skills')); node('g-match'); span(); field('f-rep', '6 have · 2 gaps'); await wait(700);
+        await go(GW.flow('mw', 600, 'report')); node('g-write'); span(); field('f-draft', 'bullets + cover note'); await wait(700);
+        await go(GW.flow('wa', 800, 'draft'));
+      } else {
+        await go(GW.flow('ra', 800, 'single_agent')); node('g-agent'); await wait(300);
+        const steps = [[1, '3 skills', '2 have · 1 gap'], [2, '6 skills', '4 have · 2 gaps'], [3, '6 skills', 'sent back once'], [4, '8 skills', '6 have · 2 gaps'], [5, '8 skills', 'draft accepted']];
+        for (const [t, req, rep] of steps) {
+          $('g-turns').textContent = `↻ turn ${t}`;
+          await go(GW.flow('self', 800, `turn ${t}`, t === 5 ? 'ok' : t === 3 ? 'amb' : ''));
+          span(); field('f-req', req); $('f-rep').querySelector('b').textContent = rep; $('f-rep').classList.add('lit');
+          await wait(350);
+        }
+        $('f-rep').querySelector('b').textContent = '6 have · 2 gaps';
+        field('f-draft', 'bullets + cover note'); await wait(700);
+        await go(GW.flow('aa', 800, 'draft'));
+      }
+      node('g-approve'); field('f-status', 'pending_review'); $('g-wait').textContent = 'human · waiting for you…'; await wait(1800);
+      span(); $('g-wait').textContent = 'you said yes'; field('f-status', 'approved'); await wait(500);
+      await go(GW.flow('as', 800, 'yes', 'ok')); node('g-save'); span(); field('f-id', '1'); await wait(800);
+      await go(GW.flow('se', 700, 'saved')); node('g-end'); field(null); await wait(2400);
+    }
+  }
+
+  // ---------- final states for reduced motion ----------
+  function still() {
+    lit(H); hsay('Guides and context flow into the model, code checks its tool calls and its JSON, and you approve the draft.');
+    HW.finish();
+    lapText(LAPS[1].c); lap(2, 6); setNode(1); setCard(1); orbTo(90, false); arcTo(1, false); LW.finish(['p0', 'p1']);
+    ['g-fetch','g-parse','g-guard','g-extract','g-match','g-write','g-approve','g-save'].forEach(g => $(g).classList.add('lit'));
+    GW.finish(PIPE);
+    $('br-pipe').classList.add('on'); $('br-agent').classList.add('off');
+    [['f-src','backend_coop_injected.txt'],['f-req','8 skills'],['f-rep','6 have · 2 gaps'],['f-draft','bullets + cover note'],['f-status','approved'],['f-id','1']]
+      .forEach(([f, v]) => { $(f).querySelector('b').textContent = v; });
+    $('g-trace').textContent = 'RunResult · trace 9 spans';
+  }
+
+  const players = { 1: harness, 2: loop, 3: graph };
+  function start(k) {
+    const id = ++run;
+    if (reduce || !players[k]) return;
+    const alive = () => { if (id !== run) throw STOP; };
+    const wait = async ms => { await new Promise(r => setTimeout(r, ms)); alive(); };
+    const go = async (...flows) => { await Promise.all(flows); alive(); };
+    players[k](wait, go).catch(e => { if (e !== STOP) console.error(e); });
+  }
+
+  // ---------- deck controls ----------
+  dots.innerHTML = slides.map((s, k) => `<button type="button" aria-label="Go to slide ${k + 1}"><i></i></button>`).join('');
+  const dotEls = [...dots.children];
+  let target = 0;
+  function show(k) {
+    k = target = Math.max(0, Math.min(slides.length - 1, k));
+    deck.scrollTo({ left: slides[k].offsetLeft - slides[0].offsetLeft, behavior: reduce ? 'auto' : 'smooth' });
+  }
+  function mark(k) {
+    if (k === cur && run) return;
+    cur = target = k;
+    $('count').textContent = `${k + 1} / ${slides.length}`;
+    dotEls.forEach((d, j) => d.setAttribute('aria-current', String(j === k)));
+    start(k);
+  }
+  dotEls.forEach((d, k) => d.addEventListener('click', () => show(k)));
+  $('prev').addEventListener('click', () => show(target - 1));
+  $('next').addEventListener('click', () => show(target + 1));
+  document.addEventListener('keydown', e => {
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    if (e.key === 'ArrowRight') { e.preventDefault(); show(target + 1); }
+    if (e.key === 'ArrowLeft') { e.preventDefault(); show(target - 1); }
+  });
+  const seen = new IntersectionObserver(entries => {
+    for (const en of entries) if (en.isIntersecting) mark(slides.indexOf(en.target));
+  }, { root: deck, threshold: 0.6 });
+  slides.forEach(s => seen.observe(s));
+
+  if (reduce) still();
+  mark(0);
+}
+</script>
+</body>
+</html>
