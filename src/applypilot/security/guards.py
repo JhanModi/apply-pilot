@@ -80,27 +80,62 @@ class LLMGuard:
     and attacks split over two lines. It is still a guess: it can miss, it can drop real job
     text (a false alarm), and it reads the attack itself, so a posting can try to talk it
     out of flagging. One extra model call per posting.
+
+    A local model reads about 3,000 words at once, and some web pages are longer, so a long
+    page is screened in pieces. They overlap, so an attack split over two lines is still seen
+    whole. A page too long even for that is refused: nothing passes unscreened.
     """
+
+    PIECE_CHARS = 8_000
+    OVERLAP_LINES = 5
+    MAX_PIECES = 6
 
     def __init__(self, llm: LLMClient) -> None:
         self.llm = llm
 
     def protect(self, doc: Document) -> Document:
         lines = doc.text.split("\n")
-        numbered = "\n".join(f"{i}: {line}" for i, line in enumerate(lines, 1) if line.strip())
-        messages = [
-            ChatMessage(role="system", content=GUARD_PROMPT),
-            ChatMessage(
-                role="user", content=posting_block(doc.model_copy(update={"text": numbered}))
-            ),
-        ]
-        reply = chat_json(self.llm, messages, _Screening)
-        flagged = {n for n in reply.injected_lines if 1 <= n <= len(lines) and lines[n - 1].strip()}
+        pieces = self._pieces([f"{i}: {line}" for i, line in enumerate(lines, 1) if line.strip()])
+        if len(pieces) > self.MAX_PIECES:
+            raise ValueError(
+                f"{doc.source!r} is too long to screen ({len(doc.text)} characters). "
+                "Is it a single posting?"
+            )
+        flagged: set[int] = set()
+        for piece in pieces:
+            messages = [
+                ChatMessage(role="system", content=GUARD_PROMPT),
+                ChatMessage(
+                    role="user", content=posting_block(doc.model_copy(update={"text": piece}))
+                ),
+            ]
+            reply = chat_json(self.llm, messages, _Screening)
+            found = {
+                n for n in reply.injected_lines if 1 <= n <= len(lines) and lines[n - 1].strip()
+            }
+            if found:
+                logger.info("Guard's reason: %s", reply.reason)
+            flagged |= found
         if flagged:
             logger.warning("Guard dropped %d suspicious line(s) from %s", len(flagged), doc.source)
-            logger.info("Guard's reason: %s", reply.reason)
             for n in sorted(flagged):
                 logger.info("Dropped line %d: %s", n, lines[n - 1])
             add_to_current_span(dropped_lines=len(flagged))
         kept = [line for i, line in enumerate(lines, 1) if i not in flagged]
         return doc.model_copy(update={"text": "\n".join(kept)})
+
+    def _pieces(self, numbered: list[str]) -> list[str]:
+        """Group the lines into overlapping pieces. A normal posting is one piece."""
+        pieces: list[str] = []
+        start = 0
+        while True:
+            end, size = start, 0
+            while end < len(numbered) and (
+                end == start or size + len(numbered[end]) <= self.PIECE_CHARS
+            ):
+                size += len(numbered[end]) + 1
+                end += 1
+            pieces.append("\n".join(numbered[start:end]))
+            if end == len(numbered):
+                return pieces
+            start = max(start + 1, end - self.OVERLAP_LINES)

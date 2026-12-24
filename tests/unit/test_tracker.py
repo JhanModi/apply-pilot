@@ -19,3 +19,5 @@ def test_save_and_read_back(tmp_path: Path) -> None:
     assert record.status == "approved"
     assert record.gaps == ["kubernetes"]
     assert record.draft.cover_note == "Hello"
+    assert tracker.get(new_id) == record
+    assert tracker.get(new_id + 1) is None

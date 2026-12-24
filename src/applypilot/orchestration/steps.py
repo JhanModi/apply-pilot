@@ -4,19 +4,24 @@ Which posting is fetched, that it goes through the guard, and that nothing is sa
 a person's yes are guarantees, so they stay outside the agents' reach.
 """
 
-from applypilot.components import Components
+from applypilot.components import Components, PostingStages
 from applypilot.interfaces import Approver
 from applypilot.observability.tracing import Tracer
 from applypilot.schemas import ApplicationStatus, Document, RunResult
 
 
-def load_posting(c: Components, tracer: Tracer, source: str) -> Document:
-    """Fetch, parse and guard the posting."""
+def load_posting(c: PostingStages, tracer: Tracer, source: str) -> Document:
+    """Fetch, parse and guard the posting. The MCP server uses this too."""
     with tracer.span("fetch", source=source):
         posting = c.fetcher.fetch(source)
     with tracer.span("parse") as span:
         posting = c.parser.parse(posting)
         span["chars"] = len(posting.text)
+        if not posting.text.strip():
+            raise ValueError(
+                f"No readable text at {source!r}. If the page needs JavaScript or a login, "
+                "save the posting as a .txt file instead."
+            )
     with tracer.span("guard"):
         posting = c.guard.protect(posting)
     return posting

@@ -1,4 +1,7 @@
+import itertools
 import json
+
+import pytest
 
 from applypilot.ingest.parsers import HTMLTextParser
 from applypilot.llm.fake import FakeLLM
@@ -52,3 +55,27 @@ def test_llm_guard_drops_the_lines_it_flags() -> None:
 def test_llm_guard_keeps_everything_when_nothing_is_flagged() -> None:
     llm = FakeLLM([json.dumps({"reason": "Normal job text.", "injected_lines": []})])
     assert LLMGuard(llm).protect(Document(source="t", text="- SQL")).text == "- SQL"
+
+
+def screened(*injected: list[int]) -> FakeLLM:
+    return FakeLLM([json.dumps({"reason": "r", "injected_lines": lines}) for lines in injected])
+
+
+def test_llm_guard_reads_a_long_page_in_overlapping_pieces() -> None:
+    lines = [f"line {i} " + "x" * 90 for i in range(1, 201)]
+    llm = screened([], [150], [])
+    protected = LLMGuard(llm).protect(Document(source="t", text="\n".join(lines)))
+
+    pieces = [call[1].content for call in llm.calls]
+    assert len(pieces) == 3
+    assert all(len(piece) < LLMGuard.PIECE_CHARS + 100 for piece in pieces)
+    for first, second in itertools.pairwise(range(1, 201)):  # neighbours are seen together
+        assert any(f"\n{first}: " in p and f"\n{second}: " in p for p in pieces)
+    assert protected.text.split("\n") == [line for line in lines if "line 150 " not in line]
+
+
+def test_llm_guard_refuses_a_page_too_long_to_screen() -> None:
+    llm = screened([])
+    with pytest.raises(ValueError, match="too long to screen"):
+        LLMGuard(llm).protect(Document(source="t", text="\n".join(["x" * 100] * 2000)))
+    assert llm.calls == []

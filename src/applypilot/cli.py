@@ -14,7 +14,7 @@ from rich.table import Table
 
 from applypilot import __version__
 from applypilot.approval.approvers import AutoApprover, ConsoleApprover, render_draft
-from applypilot.components import build_components
+from applypilot.components import build_components, build_posting_stages
 from applypilot.config import Settings, get_settings, load_experiment
 from applypilot.interfaces import Approver
 from applypilot.llm import build_llm
@@ -117,6 +117,15 @@ def list_applications(
             escape(", ".join(r.gaps)),
         )
     console.print(table)
+
+
+@app.command()
+def mcp(ctx: typer.Context) -> None:
+    """Serve the tracker and the posting fetcher to MCP clients. A client starts this, not you."""
+    from applypilot.mcp_server.server import build_server  # slow import, only needed here
+
+    settings: Settings = ctx.obj
+    build_server(SQLiteTracker(settings.db_path), build_posting_stages(settings)).run()
 
 
 @app.command()

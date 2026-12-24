@@ -72,7 +72,7 @@ class WebFetcher:
         for _ in range(self.MAX_REDIRECTS + 1):
             self._check_public(url)
             with self._http.stream("GET", url) as response:
-                if response.is_redirect:
+                if response.has_redirect_location:
                     url = urljoin(url, response.headers["location"])
                     continue
                 response.raise_for_status()

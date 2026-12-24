@@ -59,9 +59,18 @@ class SQLiteTracker:
                 "SELECT id, created_at, status, payload FROM applications ORDER BY id DESC LIMIT ?",
                 (limit,),
             ).fetchall()
-        return [
-            ApplicationRecord.model_validate(
-                {**json.loads(payload), "id": row_id, "created_at": created, "status": status}
-            )
-            for row_id, created, status, payload in rows
-        ]
+        return [_to_record(*row) for row in rows]
+
+    def get(self, application_id: int) -> ApplicationRecord | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT id, created_at, status, payload FROM applications WHERE id = ?",
+                (application_id,),
+            ).fetchone()
+        return _to_record(*row) if row else None
+
+
+def _to_record(row_id: int, created_at: str, status: str, payload: str) -> ApplicationRecord:
+    return ApplicationRecord.model_validate(
+        {**json.loads(payload), "id": row_id, "created_at": created_at, "status": status}
+    )

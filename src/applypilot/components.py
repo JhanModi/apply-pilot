@@ -116,12 +116,18 @@ WRITERS: dict[str, Callable[[Deps], Writer]] = {
 
 
 @dataclass(frozen=True)
-class Components:
-    settings: Settings
-    deps: Deps
+class PostingStages:
+    """The stages that read a posting. On their own they never touch your profile."""
+
     fetcher: Fetcher
     parser: Parser
     guard: InjectionGuard
+
+
+@dataclass(frozen=True)
+class Components(PostingStages):
+    settings: Settings
+    deps: Deps
     extractor: SkillExtractor
     retriever: Retriever
     matcher: Matcher
@@ -144,6 +150,19 @@ def _pick[T](table: Mapping[str, Callable[[Deps], T]], stage: str, deps: Deps) -
     return factory(deps)
 
 
+def build_posting_stages(settings: Settings, llm: LLMClient | None = None) -> PostingStages:
+    """Only fetch, parse and guard, for the MCP server: no profile is loaded."""
+    return _posting_stages(Deps(settings, llm))
+
+
+def _posting_stages(deps: Deps) -> PostingStages:
+    return PostingStages(
+        fetcher=_pick(FETCHERS, "fetcher", deps),
+        parser=_pick(PARSERS, "parser", deps),
+        guard=_pick(GUARDS, "guard", deps),
+    )
+
+
 def build_components(settings: Settings, llm: LLMClient | None = None) -> Components:
     """Build every stage. Pass ``llm`` to use your own client (tests pass a FakeLLM)."""
     deps = Deps(settings, llm)
@@ -156,12 +175,13 @@ def build_components(settings: Settings, llm: LLMClient | None = None) -> Compon
     )
     chunks = retriever.index(load_profile(settings.profile_dir))
     logger.info("Indexed %d profile chunk(s) from %s", chunks, settings.profile_dir)
+    posting = _posting_stages(deps)
     return Components(
         settings=settings,
         deps=deps,
-        fetcher=_pick(FETCHERS, "fetcher", deps),
-        parser=_pick(PARSERS, "parser", deps),
-        guard=_pick(GUARDS, "guard", deps),
+        fetcher=posting.fetcher,
+        parser=posting.parser,
+        guard=posting.guard,
         extractor=_pick(EXTRACTORS, "extractor", deps),
         retriever=retriever,
         matcher=_pick(MATCHERS, "matcher", deps),

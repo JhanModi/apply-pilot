@@ -104,6 +104,8 @@ class Tracker(Protocol):
 
     def recent(self, limit: int = 50) -> list[ApplicationRecord]: ...
 
+    def get(self, application_id: int) -> ApplicationRecord | None: ...
+
 
 class Orchestrator(Protocol):
     """Decides the order stages run in: a fixed pipeline now, agents later."""

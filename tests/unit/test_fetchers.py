@@ -63,6 +63,12 @@ def test_checks_every_redirect(tmp_path: Path) -> None:
         fetcher.fetch("https://jobs.example.com/1")
 
 
+def test_a_redirect_to_nowhere_is_an_ordinary_http_error(tmp_path: Path) -> None:
+    transport = httpx.MockTransport(lambda request: httpx.Response(302))
+    with pytest.raises(httpx.HTTPStatusError):
+        web_fetcher(tmp_path, transport).fetch("https://jobs.example.com/1")
+
+
 def test_refuses_oversized_pages_and_other_schemes(tmp_path: Path) -> None:
     transport = httpx.MockTransport(lambda request: httpx.Response(200, text="x" * 500))
     with pytest.raises(ValueError, match="larger than"):

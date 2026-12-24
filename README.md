@@ -12,7 +12,8 @@ resists prompt injection hidden inside them.
 judge that must quote your profile: match accuracy 0.68 -> 0.90, no false claims), the
 writer's citations (groundedness 0.58 -> 0.93) and the injection guard (an LLM detector:
 attacks that worked on the injection dev set 3/10 -> 0/10). A single agent with its own tool
-loop was built and measured, and lost to the pipeline. Next: an MCP server for the tracker.
+loop was built and measured, and lost to the pipeline. Other assistants can now open postings
+and use the tracker through an MCP server. Next: failure handling.
 
 ## How it works
 
@@ -45,6 +46,8 @@ uv run applypilot run https://job-boards.greenhouse.io/<company>/jobs/<id>   # o
 uv run applypilot list                    # saved applications
 uv run uvicorn applypilot.api.main:app --reload   # API docs at http://localhost:8000/docs
 ```
+
+To use it from Claude Code or another MCP client, see "ApplyPilot over MCP" below.
 
 Then put your own resume and project notes in `data/profile/` (git-ignored). Pages that
 need JavaScript or a login (LinkedIn, Workday) can't be fetched: save the text to a `.txt`
@@ -312,6 +315,59 @@ matcher's mistake: the pipeline never extracted MLOps, so it never had to judge 
 the 7 "gaps in draft" are honest mentions ("eager to develop my skills in Excel"), but the
 statistics one is a real false claim. Details: `docs/decisions/0005-single-agent-vs-pipeline.md`.
 
+## ApplyPilot over MCP
+
+MCP is a standard plug between AI assistants and tools: write the tool once, and any MCP
+client can use it. `applypilot mcp` (`src/applypilot/mcp_server/server.py`) offers four tools:
+
+| Tool | What it does | Asks you first? |
+|---|---|---|
+| `fetch_posting` | opens a posting on the web, removes lines written to an AI | **yes, every time** |
+| `list_applications` | short summaries, newest first | no, read-only |
+| `get_application` | one application in full | no, read-only |
+| `save_application` | saves an application | **yes, every time** |
+
+```mermaid
+sequenceDiagram
+    participant M as Model
+    participant S as ApplyPilot server
+    participant U as You
+    M->>S: save_application(...)
+    S->>U: Here is all of it. Save?
+    U-->>S: yes / no
+    S-->>M: saved as #3 / not saved
+```
+
+The model writes a tool's arguments, so an `approved=true` argument would let it approve
+itself. Instead the server asks you directly, through the client's own window (MCP calls this
+elicitation). The question shows all the text that will be saved, with hidden characters
+removed. A client that can't ask you can't save.
+
+Opening a page asks too, because an address can carry your data out: everything in it is sent
+to the site. In a one-off test with the guard turned off, a page asked for the applicant's
+details in a link, and qwen3.5:4b put a made-up name, phone number and job into the address.
+The question stopped it. The guard, when on, removes that line, but it can miss others, so
+**read the address before you say yes**.
+Nothing leaves your computer before that, and a page the guard couldn't check is never returned.
+
+Connect it to Claude Code (put in your own path; only `fetch_posting` needs Ollama running):
+
+```powershell
+claude mcp add applypilot -- uv --directory C:\path\to\Apply-Pilot run applypilot mcp
+```
+
+Checks: the tests call it with a real MCP client, on the newest protocol version and the older
+one, and try to save or open a page without a yes (decline, cancel, box not ticked, a client
+that can't ask), forge the answer, and disguise the address. As one-off checks, qwen3.5:4b
+used the tracker tools for 11 requests (sensible tools each time, and the only save was the
+approved one) and opened one live posting. Those are smoke tests, not scores.
+
+Known limit: the guard reads long pages in pieces, but the pipeline's other steps don't yet, so
+`applypilot run` can fail on a very long page.
+
+Why it works this way: `docs/decisions/0006-tracker-over-mcp.md` and
+`0007-fetching-over-mcp.md`.
+
 ## $0 stack
 
 | Need | Choice |
@@ -319,15 +375,15 @@ statistics one is a real false claim. Details: `docs/decisions/0005-single-agent
 | LLM | Ollama on your machine; free tiers of Groq, Gemini or OpenRouter as a backup |
 | Embeddings, vector store | nomic-embed-text in Ollama + in-memory search (both local) |
 | Matching | the same local LLM as judge, one call per skill |
-| Injection guard | the same local LLM as a detector, one call per posting |
-| Tracker | SQLite |
+| Injection guard | the same local LLM as a detector, one call per posting (more for long pages) |
+| Tracker | SQLite, also served over MCP with the official `mcp` SDK (free, runs locally) |
 | API | FastAPI + Uvicorn |
 | Tracing | in-process now; OpenTelemetry + self-hosted Arize Phoenix or Langfuse later |
 | CI | GitHub Actions (free for public repos) |
 | Deploy | Docker; a free tier such as Hugging Face Spaces later |
 
 Why: `docs/decisions/`, from `0001-zero-dollar-stack.md` to
-`0005-single-agent-vs-pipeline.md`.
+`0007-fetching-over-mcp.md`.
 
 ## Layout
 
@@ -344,7 +400,8 @@ src/applypilot/
   matching/         covered vs. gap
   writing/          draft bullets and cover note
   approval/         human in the loop
-  tracker/          SQLite store (exposed over MCP in Week 2)
+  tracker/          SQLite store
+  mcp_server/       MCP tools: open a posting, use the tracker, both with your yes
   orchestration/    pipeline (default), tool-calling loop, single agent; multi-agent later
   llm/              provider-neutral LLM client (Ollama and other OpenAI-compatible APIs)
   observability/    logging and tracing
@@ -361,7 +418,7 @@ tests/              unit and integration tests
 - **Week 1:** baseline components (done); improve matching, writer citations and the
   injection guard (all done); a single agent with a tool-calling loop written from
   scratch, measured against the pipeline (done).
-- **Week 2:** MCP server for the tracker and fetcher; approval and failure handling.
+- **Week 2:** MCP server for the tracker and fetcher, with approval (done); failure handling.
 - **Week 3:** multi-agent version (analyzer, matcher, writer, critic) compared with the single agent.
 - **Week 4:** about 30 labelled postings, groundedness and injection evals, tracing.
 - **Week 5:** deploy, results table, architecture diagram, 2-minute demo.
