@@ -83,6 +83,11 @@ def run(
     if not isinstance(approver, ConsoleApprover):  # the console approver already showed it
         render_draft(console, result.draft, result.report)
     _print_trace(result)
+    if result.stop_reason != "finished":
+        console.print(
+            f"[yellow]The agent stopped early ({result.stop_reason}): the draft may be missing "
+            "or incomplete.[/]"
+        )
     messages = {
         "approved": f"[green]Saved as application #{result.application_id}.[/]",
         "rejected": "[yellow]Not saved.[/]",

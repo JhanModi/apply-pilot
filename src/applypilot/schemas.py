@@ -9,6 +9,9 @@ from applypilot.observability.tracing import SpanRecord
 
 Trust = Literal["trusted", "untrusted"]
 ApplicationStatus = Literal["pending_review", "approved", "rejected"]
+# Why a run ended. A pipeline always finishes; an agent can also run out of steps or stop
+# calling tools, and then the draft may be missing or incomplete.
+StopReason = Literal["finished", "max_steps", "no_tool_call"]
 
 
 class Document(BaseModel):
@@ -97,6 +100,7 @@ class RunResult(BaseModel):
     draft: Draft
     status: ApplicationStatus
     application_id: int | None = None
+    stop_reason: StopReason = "finished"
     trace: list[SpanRecord] = Field(default_factory=list)
 
     def to_application(self) -> ApplicationCreate:

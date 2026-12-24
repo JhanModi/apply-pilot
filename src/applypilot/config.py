@@ -66,6 +66,7 @@ class ComponentSettings(BaseModel):
     chunk_size: int = 80  # words per chunk (fixed chunker)
     chunk_overlap: int = 20  # words shared by neighbouring chunks
     match_threshold: float = 0.63  # cosine similarity that counts (semantic matcher only)
+    max_steps: int = 20  # model turns an agent may take (agent orchestrators only)
 
 
 class Settings(BaseSettings):

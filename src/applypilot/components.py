@@ -118,6 +118,7 @@ WRITERS: dict[str, Callable[[Deps], Writer]] = {
 @dataclass(frozen=True)
 class Components:
     settings: Settings
+    deps: Deps
     fetcher: Fetcher
     parser: Parser
     guard: InjectionGuard
@@ -126,6 +127,11 @@ class Components:
     matcher: Matcher
     writer: Writer
     tracker: Tracker
+
+    @property
+    def llm(self) -> LLMClient:
+        """The shared LLM client, for orchestrators that talk to the model themselves."""
+        return self.deps.llm
 
 
 def _pick[T](table: Mapping[str, Callable[[Deps], T]], stage: str, deps: Deps) -> T:
@@ -152,6 +158,7 @@ def build_components(settings: Settings, llm: LLMClient | None = None) -> Compon
     logger.info("Indexed %d profile chunk(s) from %s", chunks, settings.profile_dir)
     return Components(
         settings=settings,
+        deps=deps,
         fetcher=_pick(FETCHERS, "fetcher", deps),
         parser=_pick(PARSERS, "parser", deps),
         guard=_pick(GUARDS, "guard", deps),

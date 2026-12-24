@@ -1,0 +1,7 @@
+# Orchestration, experiment 2: feedback instead of prompting. Experiment 1's agent checked a
+# handful of skills and called it done. Now code lists the posting lines it took no skill
+# from and sends its first draft back once.
+extends = "agent-1-single.toml"
+
+[components]
+orchestrator = "single_agent_coverage"

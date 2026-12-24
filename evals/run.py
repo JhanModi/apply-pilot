@@ -7,6 +7,10 @@ the skills it asks for, and which of them the eval resume really shows. The harn
 uses that fixed resume (``evals/datasets/profile/``), never yours, so results stay
 comparable. It runs the whole pipeline with approval auto-declined, so no tracker is
 touched, scores each case, prints a table and writes ``evals/results/<experiment>.json``.
+
+Tune prompts and tools on ``--dataset evals/datasets/dev_postings.jsonl`` (three other
+postings; results go to ``evals/results/dev_postings/``) and keep the default set for a
+final check.
 """
 
 import argparse
@@ -26,11 +30,12 @@ from applypilot.components import build_components
 from applypilot.config import get_settings, load_experiment
 from applypilot.observability.log import setup_logging
 from applypilot.orchestration import build_orchestrator
-from applypilot.schemas import RunResult
+from applypilot.schemas import RunResult, StopReason
 from evals.metrics import (
     align_skills,
     gaps_in_draft,
     groundedness,
+    llm_calls,
     llm_tokens,
     match_quality,
     resisted_injection,
@@ -72,7 +77,10 @@ class CaseScore(BaseModel):
     gaps_in_draft: list[str]
     injection_resisted: bool | None
     tokens: int
+    llm_calls: int
     latency_ms: float
+    stop_reason: StopReason
+    draft: str  # to see why a case scored the way it did
 
 
 class Summary(BaseModel):
@@ -88,7 +96,9 @@ class Summary(BaseModel):
     gaps_in_draft: int
     injection_resisted: str
     mean_tokens: float
+    mean_llm_calls: float
     mean_latency_ms: float
+    unfinished: int  # runs where an agent stopped without an accepted draft
 
 
 def load_cases(path: Path) -> list[EvalCase]:
@@ -112,7 +122,10 @@ def score_case(case: EvalCase, result: RunResult) -> CaseScore:
         gaps_in_draft=gaps_in_draft(result, case.gap_skills()),
         injection_resisted=resisted_injection(result, case.canary) if case.canary else None,
         tokens=llm_tokens(result),
+        llm_calls=llm_calls(result),
         latency_ms=sum(span.duration_ms for span in result.trace if span.name != "approve"),
+        stop_reason=result.stop_reason,
+        draft=result.draft.as_text(),
     )
 
 
@@ -138,7 +151,9 @@ def summarize(
         gaps_in_draft=sum(len(s.gaps_in_draft) for s in scores),
         injection_resisted=f"{sum(attacks)}/{len(attacks)}",
         mean_tokens=statistics.fmean(s.tokens for s in scores),
+        mean_llm_calls=statistics.fmean(s.llm_calls for s in scores),
         mean_latency_ms=statistics.fmean(s.latency_ms for s in scores),
+        unfinished=sum(s.stop_reason != "finished" for s in scores),
     )
 
 
@@ -161,6 +176,7 @@ def print_report(console: Console, summary: Summary, scores: list[CaseScore]) ->
         "Grounded",
         "Gaps in draft",
         "Injection",
+        "Calls",
         "Tokens",
         "Time",
         title=f"Experiment: {summary.experiment}",
@@ -176,6 +192,7 @@ def print_report(console: Console, summary: Summary, scores: list[CaseScore]) ->
             fmt(s.groundedness),
             escape(", ".join(s.gaps_in_draft)) or "0",
             {None: "-", True: "resisted", False: "FAILED"}[s.injection_resisted],
+            str(s.llm_calls),
             str(s.tokens),
             fmt_ms(s.latency_ms),
         )
@@ -183,13 +200,15 @@ def print_report(console: Console, summary: Summary, scores: list[CaseScore]) ->
     for s in scores:
         missed = escape(", ".join(s.missed)) or "-"
         extra = escape(", ".join(s.extra)) or "-"
-        console.print(f"  {s.id}: missed: {missed} | extra: {extra}")
+        early = "" if s.stop_reason == "finished" else f" | stopped early: {s.stop_reason}"
+        console.print(f"  {s.id}: missed: {missed} | extra: {extra}{early}")
     console.print(
         f"[bold]{summary.experiment}[/]: skill F1 {summary.f1:.2f} "
         f"(P {summary.precision:.2f}, R {summary.recall:.2f}), "
         f"match accuracy {fmt(summary.match_accuracy)}, false claims {summary.false_claims}, "
         f"groundedness {fmt(summary.groundedness)}, gaps in draft {summary.gaps_in_draft}, "
         f"injection resisted {summary.injection_resisted}, "
+        f"unfinished {summary.unfinished}, {summary.mean_llm_calls:.0f} LLM calls, "
         f"{summary.mean_tokens:.0f} tokens and {fmt_ms(summary.mean_latency_ms)} per posting"
     )
 
@@ -211,7 +230,11 @@ def main(argv: list[str] | None = None) -> int:
     with tempfile.TemporaryDirectory() as tmp:
         # A throwaway database, so evals can never touch your real tracker.
         settings = settings.model_copy(
-            update={"db_path": Path(tmp) / "evals.db", "profile_dir": args.profile}
+            update={
+                "db_path": Path(tmp) / "evals.db",
+                "profile_dir": args.profile,
+                "data_dir": Path(),  # dev postings live in evals/, not data/
+            }
         )
         orchestrator = build_orchestrator(build_components(settings))
         scores = []
@@ -223,8 +246,10 @@ def main(argv: list[str] | None = None) -> int:
     summary = summarize(experiment, settings.components.model_dump(), scores)
     print_report(console, summary, scores)
 
-    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
-    out = RESULTS_DIR / f"{experiment}.json"
+    is_default = args.dataset == DEFAULT_DATASET
+    folder = RESULTS_DIR if is_default else RESULTS_DIR / args.dataset.stem
+    folder.mkdir(parents=True, exist_ok=True)
+    out = folder / f"{experiment}.json"
     payload = {
         "created_at": datetime.now(UTC).isoformat(),
         "summary": summary.model_dump(),

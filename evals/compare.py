@@ -3,8 +3,10 @@
     uv run python -m evals.compare
 
 This is the table that goes in the README. Run ``evals.run`` first for each experiment.
+``--results evals/results/dev_postings`` compares the runs on the dev postings.
 """
 
+import argparse
 import json
 from pathlib import Path
 from typing import Any
@@ -21,8 +23,11 @@ def load_runs(results_dir: Path = RESULTS_DIR) -> list[dict[str, Any]]:
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description="Compare saved eval runs.")
+    parser.add_argument("--results", type=Path, default=RESULTS_DIR, help="folder of runs")
+    args = parser.parse_args()
     console = Console()
-    runs = load_runs()
+    runs = load_runs(args.results)
     if not runs:
         console.print("No results yet. Run: uv run python -m evals.run --config <experiment>")
         return 1
@@ -34,6 +39,7 @@ def main() -> int:
         "Grounded",
         "Gaps in draft",
         "Injection",
+        "LLM calls",
         "Tokens / posting",
         "Time / posting",
     )
@@ -47,6 +53,7 @@ def main() -> int:
             fmt(s.get("groundedness")),
             str(s.get("gaps_in_draft", "-")),
             s["injection_resisted"],
+            f"{s['mean_llm_calls']:.0f}" if "mean_llm_calls" in s else "-",
             f"{s.get('mean_tokens', 0):.0f}",
             fmt_ms(s["mean_latency_ms"]),
         )

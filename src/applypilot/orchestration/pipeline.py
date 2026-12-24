@@ -1,9 +1,10 @@
-"""The walking skeleton: every stage in a fixed order, each one traced."""
+"""The fixed pipeline: every stage in the same order, each one traced."""
 
 from applypilot.components import Components
 from applypilot.interfaces import Approver
 from applypilot.observability.tracing import Tracer
-from applypilot.schemas import ApplicationStatus, RunResult
+from applypilot.orchestration.steps import load_posting, review_and_save
+from applypilot.schemas import RunResult
 
 
 class PipelineOrchestrator:
@@ -15,13 +16,7 @@ class PipelineOrchestrator:
         c = self.c
         tracer = Tracer()
 
-        with tracer.span("fetch", source=source):
-            posting = c.fetcher.fetch(source)
-        with tracer.span("parse") as span:
-            posting = c.parser.parse(posting)
-            span["chars"] = len(posting.text)
-        with tracer.span("guard"):
-            posting = c.guard.protect(posting)
+        posting = load_posting(c, tracer, source)
         with tracer.span("extract") as span:
             requirements = c.extractor.extract(posting)
             span["skills"] = len(requirements)
@@ -41,19 +36,4 @@ class PipelineOrchestrator:
             status="pending_review",
             trace=tracer.spans,
         )
-        if approver is None:
-            return result
-
-        # Human in the loop: nothing reaches the tracker without an explicit yes.
-        with tracer.span("approve") as span:
-            status: ApplicationStatus = (
-                "approved" if approver.approve(draft, report) else "rejected"
-            )
-            span["status"] = status
-        application_id = None
-        if status == "approved":
-            with tracer.span("save"):
-                application_id = c.tracker.save(result.to_application(), status)
-        return result.model_copy(
-            update={"status": status, "application_id": application_id, "trace": tracer.spans}
-        )
+        return review_and_save(c, tracer, result, approver)

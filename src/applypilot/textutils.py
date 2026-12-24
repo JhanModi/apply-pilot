@@ -25,3 +25,18 @@ def line_at(text: str, pos: int) -> str:
     start = text.rfind("\n", 0, pos) + 1
     end = text.find("\n", pos)
     return text[start : end if end != -1 else len(text)].strip()
+
+
+def locate(text: str, *needles: str) -> str | None:
+    """The line of ``text`` holding the first needle found (whitespace and case ignored).
+
+    The grounding check for quotes a model gives you: None means it isn't in the text.
+    """
+    for needle in needles:
+        words = needle.split()
+        if not words:
+            continue
+        match = re.search(r"\s+".join(map(re.escape, words)), text, re.IGNORECASE)
+        if match:
+            return line_at(text, match.start())
+    return None

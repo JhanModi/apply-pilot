@@ -1,0 +1,7 @@
+# Orchestration, experiment 1: a single agent. The LLM reads the posting and decides which
+# skills to check and when to write, in a hand-written tool-calling loop, instead of the
+# fixed extract -> match -> write order. Same guard, matcher and retrieval as the pipeline.
+extends = "inject-1-llm-guard.toml"
+
+[components]
+orchestrator = "single_agent"

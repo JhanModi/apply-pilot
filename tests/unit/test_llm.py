@@ -1,11 +1,12 @@
 import json
+from typing import Any
 
 import httpx
 import pytest
 from pydantic import BaseModel
 
 from applypilot.config import LLMSettings
-from applypilot.llm.base import ChatMessage
+from applypilot.llm.base import ChatMessage, ToolCall, ToolSpec
 from applypilot.llm.fake import FakeLLM
 from applypilot.llm.openai_compat import OpenAICompatClient
 from applypilot.llm.prompts import posting_block
@@ -90,6 +91,42 @@ def test_json_schema_is_sent_and_usage_lands_on_the_running_span() -> None:
     }
     assert "response_format" not in bodies[1]
     assert tracer.spans[0].attributes == {"llm_calls": 2, "input_tokens": 20, "output_tokens": 10}
+
+
+def test_tools_and_tool_calls_on_the_wire() -> None:
+    bodies: list[dict[str, Any]] = []
+    wire_call = {
+        "id": "call_1",
+        "type": "function",
+        "function": {"name": "add", "arguments": '{"n": 1}'},
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(json.loads(request.content))
+        message = {"role": "assistant", "content": None, "tool_calls": [wire_call]}
+        return httpx.Response(200, json={"choices": [{"message": message}]})
+
+    client = OpenAICompatClient(LLMSettings(), transport=httpx.MockTransport(handler))
+    spec = ToolSpec(name="add", description="Add n.", parameters={"type": "object"})
+    call = ToolCall(id="call_1", name="add", arguments='{"n": 1}')
+    history = [
+        ChatMessage(role="assistant", content="", tool_calls=[call]),
+        ChatMessage(role="tool", content="total 1", tool_call_id="call_1"),
+    ]
+    reply = client.chat(history, tools=[spec])
+
+    assert reply.tool_calls == [call]
+    assert reply.content == ""
+    assert bodies[0]["tools"] == [
+        {
+            "type": "function",
+            "function": {"name": "add", "description": "Add n.", "parameters": {"type": "object"}},
+        }
+    ]
+    assert bodies[0]["messages"] == [
+        {"role": "assistant", "content": "", "tool_calls": [wire_call]},
+        {"role": "tool", "content": "total 1", "tool_call_id": "call_1"},
+    ]
 
 
 class Answer(BaseModel):

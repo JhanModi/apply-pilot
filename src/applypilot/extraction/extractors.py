@@ -1,7 +1,6 @@
 """Skill extractors: posting text -> list of required skills."""
 
 import logging
-import re
 from collections.abc import Iterable
 
 from pydantic import BaseModel
@@ -10,7 +9,7 @@ from applypilot.llm.base import ChatMessage, LLMClient
 from applypilot.llm.prompts import UNTRUSTED_RULE, posting_block
 from applypilot.llm.structured import chat_json
 from applypilot.schemas import Document, Requirement
-from applypilot.textutils import line_at, skill_pattern
+from applypilot.textutils import line_at, locate, skill_pattern
 
 logger = logging.getLogger(__name__)
 
@@ -96,22 +95,10 @@ class LLMExtractor:
             name = " ".join(item.skill.split())
             if not name or name.lower() in seen:
                 continue
-            quote = _locate(posting.text, item.quote, name)
+            quote = locate(posting.text, item.quote, name)
             if quote is None:
                 logger.info("Dropped %r: neither it nor its quote is in the posting", name)
                 continue
             seen.add(name.lower())
             found.append(Requirement(skill=name, quote=quote))
         return found
-
-
-def _locate(text: str, *needles: str) -> str | None:
-    """The posting line holding the first needle found (whitespace and case ignored)."""
-    for needle in needles:
-        words = needle.split()
-        if not words:
-            continue
-        match = re.search(r"\s+".join(map(re.escape, words)), text, re.IGNORECASE)
-        if match:
-            return line_at(text, match.start())
-    return None
