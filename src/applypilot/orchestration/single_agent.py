@@ -12,10 +12,11 @@ your resume out in a URL) and no save tool (that needs your yes).
 from pydantic import BaseModel, Field
 
 from applypilot.components import Components
+from applypilot.errors import ContextLengthError, LLMOutputError
 from applypilot.interfaces import Approver
 from applypilot.llm.base import ChatMessage
+from applypilot.llm.budget import token_limit
 from applypilot.llm.prompts import UNTRUSTED_RULE, posting_block
-from applypilot.llm.structured import LLMOutputError
 from applypilot.observability.tracing import Tracer
 from applypilot.orchestration.agent_loop import Tool, ToolError, run_agent_loop
 from applypilot.orchestration.steps import load_posting, review_and_save
@@ -100,7 +101,7 @@ class _Workspace:
         requirement = Requirement(skill=name, quote=quote)
         try:
             match = self.c.matcher.match([requirement], self.c.retriever).matches[0]
-        except LLMOutputError as exc:
+        except (LLMOutputError, ContextLengthError) as exc:
             raise ToolError(f"The check of {name!r} failed. Try it once more.") from exc
         self.matches[name.lower()] = match
         if not match.covered:
@@ -167,8 +168,13 @@ class SingleAgentOrchestrator:
         self.coverage_check = coverage_check
 
     def run(self, source: str, approver: Approver | None = None) -> RunResult:
-        c = self.c
         tracer = Tracer()
+        with token_limit(self.c.settings.components.max_tokens):
+            result = self._draft(tracer, source)
+        return review_and_save(self.c, tracer, result, approver)
+
+    def _draft(self, tracer: Tracer, source: str) -> RunResult:
+        c = self.c
         posting = load_posting(c, tracer, source)
         work = _Workspace(c, posting, self.coverage_check)
         stop_reason = run_agent_loop(
@@ -183,7 +189,7 @@ class SingleAgentOrchestrator:
             max_steps=c.settings.components.max_steps,
         )
         matches = list(work.matches.values())
-        result = RunResult(
+        return RunResult(
             posting_source=source,
             requirements=[m.requirement for m in matches],
             report=MatchReport(matches=matches),
@@ -192,4 +198,3 @@ class SingleAgentOrchestrator:
             stop_reason=stop_reason,
             trace=tracer.spans,
         )
-        return review_and_save(c, tracer, result, approver)

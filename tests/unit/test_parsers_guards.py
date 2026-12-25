@@ -1,5 +1,7 @@
 import itertools
 import json
+from collections.abc import Callable
+from html import escape
 
 import pytest
 
@@ -18,6 +20,47 @@ def test_html_becomes_visible_text_with_list_items() -> None:
     <body><h1>Data Co-op</h1><script>track()</script>
     <p>You&#39;ll work with &amp; learn:</p><ul><li>SQL</li><li>Python</li></ul></body></html>"""
     assert parse(html) == "Data Co-op\n\nYou'll work with & learn:\n\n- SQL\n\n- Python"
+
+
+LONG = "<p>You will build APIs in Python.</p>" + "<p>More about the job.</p>" * 40
+
+
+def job_page(data: object, visible: str = "Menu") -> str:
+    # A script can't hold "</script>", so sites escape the slash; plain "</p>" is fine.
+    return (
+        f"<html><head><script type='application/ld+json'>{json.dumps(data)}</script></head>"
+        f"<body><nav>{visible}</nav></body></html>"
+    )
+
+
+@pytest.mark.parametrize(
+    "wrap", [lambda job: job, lambda job: [job], lambda job: {"@graph": [job]}]
+)
+def test_a_page_with_job_data_gives_just_the_posting(wrap: Callable[[object], object]) -> None:
+    job = {
+        "@type": "JobPosting",
+        "title": "R&amp;D Engineer",
+        "hiringOrganization": {"@type": "Organization", "name": "Acme"},
+        "description": LONG,
+    }
+    text = parse(job_page(wrap(job)))
+    assert text.startswith("R&D Engineer at Acme\n\nYou will build APIs in Python.\n")
+    assert "Menu" not in text
+
+
+def test_job_data_with_doubly_escaped_html_is_read_too() -> None:
+    page = job_page({"@type": ["JobPosting"], "title": "Engineer", "description": escape(LONG)})
+    assert "<p>" not in parse(page)
+    assert "You will build APIs in Python." in parse(page)
+
+
+def test_unusable_job_data_falls_back_to_the_page() -> None:
+    teaser = job_page({"@type": "JobPosting", "description": "<p>Great job!</p>"}, "Full text")
+    assert parse(teaser) == "Full text"
+    assert parse(job_page({"@type": "Organization", "description": LONG}, "Text")) == "Text"
+    assert parse(job_page({"@type": "JobPosting", "description": None}, "Text")) == "Text"
+    broken = "<body><script type='application/ld+json'>{oops</script><p>Text</p></body>"
+    assert parse(broken) == "Text"
 
 
 def test_plain_text_passes_through() -> None:

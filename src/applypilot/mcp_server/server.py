@@ -18,6 +18,8 @@ The server is only given the tracker and the fetch, parse and guard steps, not y
 
 import logging
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime
 from typing import Annotated
 
@@ -36,10 +38,10 @@ from pydantic import AfterValidator, BaseModel, Field
 
 from applypilot import __version__
 from applypilot.components import PostingStages
+from applypilot.errors import ApplyPilotError, ContextLengthError, FetchError, TrackerError
 from applypilot.interfaces import Tracker
-from applypilot.llm.structured import LLMOutputError
 from applypilot.observability.tracing import Tracer
-from applypilot.orchestration.steps import load_posting
+from applypilot.orchestration.steps import already_saved, load_posting
 from applypilot.schemas import (
     ApplicationCreate,
     ApplicationRecord,
@@ -169,11 +171,10 @@ def build_server(tracker: Tracker, stages: PostingStages) -> MCPServer:
     ) -> ApplicationList:
         """List the user's saved applications, newest first: id, date, posting, skills and
         gaps. To read the resume bullets and cover note, call get_application."""
+        with _tracker_errors():
+            records = tracker.recent(limit)
         return ApplicationList(
-            applications=[
-                ApplicationSummary.model_validate(record.model_dump())
-                for record in tracker.recent(limit)
-            ]
+            applications=[ApplicationSummary.model_validate(r.model_dump()) for r in records]
         )
 
     @server.tool(annotations=READ_ONLY)
@@ -181,7 +182,8 @@ def build_server(tracker: Tracker, stages: PostingStages) -> MCPServer:
         application_id: Annotated[int, Field(description="An id from list_applications.")],
     ) -> ApplicationRecord:
         """Read one saved application in full, with its resume bullets and cover note."""
-        record = tracker.get(application_id)
+        with _tracker_errors():
+            record = tracker.get(application_id)
         if record is None:
             raise ToolError(
                 f"There is no application {application_id}. Call list_applications to see the ids."
@@ -204,7 +206,9 @@ def build_server(tracker: Tracker, stages: PostingStages) -> MCPServer:
                 "`uv run applypilot run <posting>`."
             )
         application = _application(posting_source, skills, gaps, bullets, cover_note)
-        return Elicit(save_question(application), SaveApproval)
+        with _tracker_errors():
+            earlier = tracker.latest_for(posting_source)
+        return Elicit(save_question(application, earlier), SaveApproval)
 
     @server.tool(annotations=ADDS_ONLY)
     def save_application(
@@ -231,10 +235,23 @@ def build_server(tracker: Tracker, stages: PostingStages) -> MCPServer:
                 "final answer: don't ask again.",
             )
         application = _application(posting_source, skills, gaps, bullets, cover_note)
-        new_id = tracker.save(application, "approved")
-        return SaveResult(saved=True, application_id=new_id, message="The user approved it.")
+        with _tracker_errors():
+            receipt = tracker.save(application, "approved")
+        message = "The user approved it."
+        if not receipt.is_new:
+            message += " This exact application was already saved, so no copy was made."
+        return SaveResult(saved=True, application_id=receipt.id, message=message)
 
     return server
+
+
+@contextmanager
+def _tracker_errors() -> Iterator[None]:
+    """Without this the model would only read "Error executing tool"."""
+    try:
+        yield
+    except TrackerError as exc:
+        raise ToolError(f"{exc} Nothing was changed. Tell the user.") from exc
 
 
 def open_question(url: str) -> str:
@@ -243,7 +260,8 @@ def open_question(url: str) -> str:
         f"Site: {httpx.URL(url).raw_host.decode('ascii')}\n"
         f"Address: {url}\n\n"
         "The whole address is sent to that site. Say no if you don't know the site, or if the "
-        "address holds anything private."
+        "address holds anything private. If it is a Greenhouse job, its number is also looked "
+        "up at greenhouse.io."
     )
 
 
@@ -257,7 +275,7 @@ def _read_posting(stages: PostingStages, url: str) -> FetchedPosting:
     tracer = Tracer()
     try:
         posting = load_posting(stages, tracer, url)
-    except (OSError, ValueError, httpx.HTTPError, LLMOutputError) as exc:
+    except (OSError, ValueError, ApplyPilotError) as exc:
         step = tracer.spans[-1].name
         logger.warning("fetch_posting failed at %s for %s: %s", step, url, exc)
         raise ToolError(_why_it_failed(step, exc)) from exc
@@ -274,7 +292,7 @@ def _read_posting(stages: PostingStages, url: str) -> FetchedPosting:
 def _why_it_failed(step: str, exc: Exception) -> str:
     paste = "Ask the user to paste the posting's text instead."
     if step == "guard":
-        if isinstance(exc, ValueError):
+        if isinstance(exc, ValueError | ContextLengthError):
             return f"The page is too long to be one job posting, so it was not returned. {paste}"
         return (
             "The page was opened, but the local model that checks it for hidden instructions "
@@ -285,22 +303,21 @@ def _why_it_failed(step: str, exc: Exception) -> str:
         return f"The page has no readable text. It may need JavaScript or a login. {paste}"
     if isinstance(exc, PermissionError):
         return "That address leads to a private or local network, so it was not opened."
-    if isinstance(exc, httpx.HTTPStatusError):
-        return f"The site answered with error {exc.response.status_code}. {paste}"
-    if isinstance(exc, httpx.TimeoutException):
-        return f"The site took too long to answer. {paste}"
+    if isinstance(exc, FetchError):  # already in our own words
+        return f"{exc} {paste}"
     return f"The page could not be opened. Check the address with the user. {paste}"
 
 
-def save_question(application: ApplicationCreate) -> str:
+def save_question(application: ApplicationCreate, earlier: ApplicationRecord | None = None) -> str:
     """Everything that will be saved, so the user never approves text they weren't shown.
 
     The cover note is the only field that may span lines, so it goes last: nothing in it can
     pass for another part of the question.
     """
     bullets = "\n".join(f"- {b.text}" for b in application.draft.bullets) or "(none)"
+    note = f"{already_saved(earlier)}\n\n" if earlier else ""
     return (
-        "Save this application to your tracker?\n\n"
+        f"Save this application to your tracker?\n\n{note}"
         f"Posting: {application.posting_source}\n"
         f"Skills: {', '.join(application.skills) or '(none)'}\n"
         f"Gaps: {', '.join(application.gaps) or '(none)'}\n\n"

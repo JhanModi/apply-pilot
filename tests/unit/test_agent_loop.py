@@ -2,7 +2,9 @@ import json
 
 from pydantic import BaseModel
 
+from applypilot.errors import ContextLengthError
 from applypilot.llm.base import ChatMessage, ToolCall
+from applypilot.llm.budget import token_limit
 from applypilot.llm.fake import FakeLLM
 from applypilot.observability.tracing import Tracer
 from applypilot.orchestration.agent_loop import NUDGE, Tool, run_agent_loop
@@ -87,3 +89,19 @@ def test_nudges_once_when_the_model_only_talks() -> None:
     assert reason == "no_tool_call"
     assert len(llm.calls) == 2
     assert llm.calls[1][-1].content == NUDGE
+
+
+def test_stops_at_the_token_limit_and_keeps_its_work() -> None:
+    counter = Counter()
+    llm = FakeLLM([[call("add", '{"n": 1}')]], tokens=100)
+    with token_limit(150):
+        reason, _ = counter.run(llm)
+    assert (reason, counter.total) == ("token_limit", 2)
+
+
+def test_stops_when_the_conversation_no_longer_fits() -> None:
+    counter = Counter()
+    llm = FakeLLM([[call("add", '{"n": 1}')], ContextLengthError("full")])
+    reason, tracer = counter.run(llm)
+    assert (reason, counter.total) == ("context_full", 1)
+    assert tracer.spans[-1].status == "error"

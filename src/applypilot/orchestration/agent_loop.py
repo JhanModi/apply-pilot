@@ -8,7 +8,8 @@ safe is ordinary code around the model:
 - the model only *asks* for a tool; arguments are validated before anything runs
 - a mistake (bad arguments, unknown tool, a refused call) becomes a message the model reads
   and can correct, not a crash
-- ``max_steps`` bounds the cost, so a confused model can't loop forever
+- ``max_steps`` bounds the turns and the run's token limit bounds the cost, so a confused
+  model can't loop forever; either way you keep what it has done so far
 - every model turn and tool call is a trace span, so you can replay what it did
 """
 
@@ -19,6 +20,7 @@ from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
+from applypilot.errors import ContextLengthError, TokenLimitError
 from applypilot.llm.base import ChatMessage, LLMClient, ToolCall, ToolSpec
 from applypilot.observability.tracing import Tracer
 from applypilot.schemas import StopReason
@@ -55,7 +57,24 @@ def run_agent_loop(
     tracer: Tracer,
     max_steps: int,
 ) -> StopReason:
-    """Run until ``is_done()``, ``max_steps`` model turns, or two replies without a tool call."""
+    """Run until ``is_done()``, ``max_steps`` model turns, two replies without a tool call, the
+    token limit, or a conversation that no longer fits in the model's window."""
+    try:
+        return _take_turns(llm, messages, tools, is_done, tracer, max_steps)
+    except TokenLimitError:
+        return "token_limit"
+    except ContextLengthError:
+        return "context_full"
+
+
+def _take_turns(
+    llm: LLMClient,
+    messages: Sequence[ChatMessage],
+    tools: Sequence[Tool],
+    is_done: Callable[[], bool],
+    tracer: Tracer,
+    max_steps: int,
+) -> StopReason:
     history = list(messages)
     by_name = {tool.name: tool for tool in tools}
     specs = [tool.spec() for tool in tools]

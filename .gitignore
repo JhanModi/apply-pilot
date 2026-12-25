@@ -23,6 +23,7 @@ data/profile/*
 !data/profile/README.md
 !data/profile/example_*.md
 data/postings/
+data/resumes/
 data/*.db
 
 # Eval outputs (copy the numbers you want to keep into README.md)

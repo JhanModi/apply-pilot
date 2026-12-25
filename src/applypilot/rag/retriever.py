@@ -2,6 +2,7 @@
 
 from applypilot.interfaces import Chunker, Embedder, VectorStore
 from applypilot.schemas import Document, Evidence
+from applypilot.textutils import names_skill
 
 
 class ProfileRetriever:
@@ -34,3 +35,17 @@ class ProfileRetriever:
             return []
         [vector] = self.embedder.embed([self.query_prefix + query])
         return self.store.search(vector, k)
+
+
+class HybridRetriever(ProfileRetriever):
+    """Excerpts that contain the query word for word come first, then the nearest in meaning.
+
+    Embeddings are weak on short exact names: asked for "C++", they ranked project stories
+    above the skills list that says C++. Word search has no such problem, but only finds
+    exact names, so each covers for the other.
+    """
+
+    def search(self, query: str, k: int) -> list[Evidence]:
+        ranked = super().search(query, len(self.store))
+        named = [hit for hit in ranked if names_skill(hit.chunk.text, query)]
+        return [*named, *(hit for hit in ranked if hit not in named)][:k]

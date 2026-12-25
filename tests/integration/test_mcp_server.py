@@ -15,6 +15,7 @@ from mcp.client.context import ClientRequestContext
 from mcp.types import ElicitRequestParams, ElicitResult, TextContent
 
 from applypilot.components import PostingStages
+from applypilot.errors import ContextLengthError, LLMError, LLMUnavailableError
 from applypilot.ingest.fetchers import WebFetcher
 from applypilot.ingest.parsers import HTMLTextParser
 from applypilot.llm.fake import FakeLLM
@@ -198,6 +199,37 @@ async def test_the_question_cannot_be_faked_or_hide_text(
     assert f"- {record.draft.bullets[0].text}\n" in question  # what was shown is what is saved
 
 
+async def test_saving_twice_warns_first_and_adds_nothing(
+    connect: Callable[..., Client], tracker: SQLiteTracker
+) -> None:
+    user = User(YES)
+    async with connect(user) as client:
+        first = (await client.call_tool("save_application", APPLICATION)).structured_content
+        again = (await client.call_tool("save_application", APPLICATION)).structured_content
+    assert again["application_id"] == first["application_id"]
+    assert "no copy was made" in again["message"]
+    assert len(tracker.recent()) == 1
+    assert "already saved" not in user.questions[0]
+    assert (
+        f"already saved an application for this posting: #{first['application_id']}"
+        in (user.questions[1])
+    )
+
+
+async def test_a_broken_tracker_is_a_readable_error(
+    connect: Callable[..., Client], tracker: SQLiteTracker
+) -> None:
+    async with connect(User(YES)) as client:
+        tracker.db_path.write_bytes(b"not a database, just some text" * 50)
+        for tool, arguments in (
+            ("list_applications", {}),
+            ("get_application", {"application_id": 1}),
+            ("save_application", APPLICATION),
+        ):
+            result = await client.call_tool(tool, arguments)
+            assert "tracker database can't be used" in error_text(result)
+
+
 async def test_mistakes_come_back_as_errors_the_model_can_read(
     connect: Callable[..., Client],
 ) -> None:
@@ -344,6 +376,23 @@ async def test_an_unchecked_page_is_never_returned(
     async with connect(User(YES)) as client:
         result = await client.call_tool("fetch_posting", {"url": URL})
     assert "its text was not returned" in error_text(result)
+    assert "SQL" not in result.model_dump_json()
+
+
+@pytest.mark.parametrize(
+    ("failure", "says"),
+    [
+        (LLMUnavailableError("Can't reach the model server."), "applypilot doctor"),
+        (ContextLengthError("The text is too long."), "The page is too long"),
+    ],
+)
+async def test_a_guard_that_fails_returns_nothing(
+    connect: Callable[..., Client], llm: FakeLLM, failure: LLMError, says: str
+) -> None:
+    llm.replies = [failure]
+    async with connect(User(YES)) as client:
+        result = await client.call_tool("fetch_posting", {"url": URL})
+    assert says in error_text(result)
     assert "SQL" not in result.model_dump_json()
 
 

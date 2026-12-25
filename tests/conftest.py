@@ -34,3 +34,11 @@ def components(settings: Settings) -> Components:
 def posting() -> str:
     """A saved posting inside the fixtures folder: asks for Python, SQL and Kubernetes."""
     return POSTING
+
+
+@pytest.fixture(autouse=True)
+def waits(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """The pauses between retries, in seconds: written down instead of waited for."""
+    pauses: list[float] = []
+    monkeypatch.setattr("applypilot.retry.sleep", pauses.append)
+    return pauses

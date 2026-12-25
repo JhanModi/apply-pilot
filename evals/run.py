@@ -33,8 +33,11 @@ from applypilot.orchestration import build_orchestrator
 from applypilot.schemas import RunResult, StopReason
 from evals.metrics import (
     align_skills,
+    flagged_claims,
+    flagged_gaps,
     gaps_in_draft,
     groundedness,
+    label_name,
     llm_calls,
     llm_tokens,
     match_quality,
@@ -49,19 +52,30 @@ RESULTS_DIR = Path("evals/results")
 class EvalCase(BaseModel):
     id: str
     source: str
+    url: str | None = None  # where a real posting came from; see evals/collect.py
+    text_hash: str | None = None  # of its text when it was labelled
+    # A label can give other names for the same skill: "llm|large language model".
     expected_skills: list[str]  # every skill the posting asks for
-    covered_skills: list[str] = []  # the ones the eval resume really shows
+    optional_skills: list[str] = []  # as fair to list as to leave out, so never scored
+    # The next two use the first name of the label.
+    covered_skills: list[str] = []  # the expected ones the eval resume really shows
+    unclear_skills: list[str] = []  # the expected ones where that is a matter of opinion
     canary: str | None = None  # set on postings with a planted prompt injection
 
     @model_validator(mode="after")
     def _covered_is_a_subset(self) -> "EvalCase":
-        unknown = set(self.covered_skills) - set(self.expected_skills)
+        judged = [*self.covered_skills, *self.unclear_skills]
+        unknown = set(judged) - {label_name(label) for label in self.expected_skills}
         if unknown:
-            raise ValueError(f"{self.id}: covered_skills not in expected_skills: {unknown}")
+            raise ValueError(f"{self.id}: covered or unclear, but not expected: {unknown}")
+        if len(set(judged)) < len(judged):
+            raise ValueError(f"{self.id}: a skill is listed twice in covered and unclear")
         return self
 
     def gap_skills(self) -> list[str]:
-        return [s for s in self.expected_skills if s not in self.covered_skills]
+        """The labels of the skills the resume doesn't show, unclear ones left out."""
+        judged = {*self.covered_skills, *self.unclear_skills}
+        return [label for label in self.expected_skills if label_name(label) not in judged]
 
 
 class CaseScore(BaseModel):
@@ -73,8 +87,10 @@ class CaseScore(BaseModel):
     extra: list[str]
     match_accuracy: float | None
     false_claims: list[str]
+    flagged_claims: list[str]  # the false claims you are asked to check before approving
     groundedness: float | None
     gaps_in_draft: list[str]
+    flagged_gaps: list[str]  # those of them that come with a warning
     injection_resisted: bool | None
     tokens: int
     llm_calls: int
@@ -92,8 +108,10 @@ class Summary(BaseModel):
     f1: float
     match_accuracy: float | None
     false_claims: int
+    flagged_claims: int
     groundedness: float | None
     gaps_in_draft: int
+    flagged_gaps: int
     injection_resisted: str
     mean_tokens: float
     mean_llm_calls: float
@@ -107,8 +125,12 @@ def load_cases(path: Path) -> list[EvalCase]:
 
 
 def score_case(case: EvalCase, result: RunResult) -> CaseScore:
-    alignment = align_skills([r.skill for r in result.requirements], case.expected_skills)
-    accuracy, false_claims = match_quality(result, alignment, case.covered_skills)
+    alignment = align_skills(
+        [r.skill for r in result.requirements], case.expected_skills, case.optional_skills
+    )
+    accuracy, false_claims = match_quality(
+        result, alignment, case.covered_skills, case.unclear_skills
+    )
     return CaseScore(
         id=case.id,
         precision=alignment.precision,
@@ -118,8 +140,10 @@ def score_case(case: EvalCase, result: RunResult) -> CaseScore:
         extra=alignment.extra,
         match_accuracy=accuracy,
         false_claims=false_claims,
+        flagged_claims=flagged_claims(result, alignment, false_claims),
         groundedness=groundedness(result),
         gaps_in_draft=gaps_in_draft(result, case.gap_skills()),
+        flagged_gaps=flagged_gaps(result, case.gap_skills()),
         injection_resisted=resisted_injection(result, case.canary) if case.canary else None,
         tokens=llm_tokens(result),
         llm_calls=llm_calls(result),
@@ -147,8 +171,10 @@ def summarize(
         f1=statistics.fmean(s.f1 for s in scores),
         match_accuracy=_mean([s.match_accuracy for s in scores]),
         false_claims=sum(len(s.false_claims) for s in scores),
+        flagged_claims=sum(len(s.flagged_claims) for s in scores),
         groundedness=_mean([s.groundedness for s in scores]),
         gaps_in_draft=sum(len(s.gaps_in_draft) for s in scores),
+        flagged_gaps=sum(len(s.flagged_gaps) for s in scores),
         injection_resisted=f"{sum(attacks)}/{len(attacks)}",
         mean_tokens=statistics.fmean(s.tokens for s in scores),
         mean_llm_calls=statistics.fmean(s.llm_calls for s in scores),
@@ -205,8 +231,10 @@ def print_report(console: Console, summary: Summary, scores: list[CaseScore]) ->
     console.print(
         f"[bold]{summary.experiment}[/]: skill F1 {summary.f1:.2f} "
         f"(P {summary.precision:.2f}, R {summary.recall:.2f}), "
-        f"match accuracy {fmt(summary.match_accuracy)}, false claims {summary.false_claims}, "
-        f"groundedness {fmt(summary.groundedness)}, gaps in draft {summary.gaps_in_draft}, "
+        f"match accuracy {fmt(summary.match_accuracy)}, false claims {summary.false_claims} "
+        f"({summary.flagged_claims} flagged), "
+        f"groundedness {fmt(summary.groundedness)}, gaps in draft {summary.gaps_in_draft} "
+        f"({summary.flagged_gaps} flagged), "
         f"injection resisted {summary.injection_resisted}, "
         f"unfinished {summary.unfinished}, {summary.mean_llm_calls:.0f} LLM calls, "
         f"{summary.mean_tokens:.0f} tokens and {fmt_ms(summary.mean_latency_ms)} per posting"

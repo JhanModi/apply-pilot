@@ -28,6 +28,9 @@ class LLMSettings(BaseModel):
     # but ~100x more output tokens on easy ones. "none" turns it off. Set it to null for
     # providers or models that reject the field. Thinking on vs. off is a good experiment.
     reasoning_effort: Literal["none", "low", "medium", "high"] | None = "none"
+    # Cuts off a model that keeps repeating itself. Thinking counts too: raise it (or set it
+    # to null) when you turn thinking on.
+    max_reply_tokens: int | None = 2_000
 
 
 class EmbeddingSettings(BaseModel):
@@ -47,7 +50,7 @@ class EmbeddingSettings(BaseModel):
 class ComponentSettings(BaseModel):
     """Which implementation runs at each stage. Options live in ``applypilot.components``.
 
-    The defaults are the best setup measured so far (``inject-1-llm-guard.toml``). Every
+    The defaults are the best setup measured so far (``match-5-hybrid.toml``). Every
     earlier row of the results table has its own file in ``configs/experiments/``. The
     skeleton needs no model, so tests and CI use it.
     """
@@ -55,10 +58,11 @@ class ComponentSettings(BaseModel):
     fetcher: str = "web"
     parser: str = "html"
     guard: str = "llm"
-    extractor: str = "llm"
+    extractor: str = "llm_pieces"
     chunker: str = "fixed"
     embedder: str = "openai_compat"
     store: str = "memory"
+    retriever: str = "hybrid"
     matcher: str = "llm_judge_cited"
     writer: str = "llm_short_ids"
     orchestrator: str = "pipeline"
@@ -67,6 +71,7 @@ class ComponentSettings(BaseModel):
     chunk_overlap: int = 20  # words shared by neighbouring chunks
     match_threshold: float = 0.63  # cosine similarity that counts (semantic matcher only)
     max_steps: int = 20  # model turns an agent may take (agent orchestrators only)
+    max_tokens: int = 100_000  # what one posting may cost, all model calls together
 
 
 class Settings(BaseSettings):

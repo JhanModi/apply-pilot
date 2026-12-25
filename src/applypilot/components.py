@@ -12,7 +12,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 from applypilot.config import Settings
-from applypilot.extraction.extractors import KeywordExtractor, LLMExtractor
+from applypilot.extraction.extractors import KeywordExtractor, LLMExtractor, PieceExtractor
 from applypilot.ingest.fetchers import FileFetcher, WebFetcher
 from applypilot.ingest.parsers import HTMLTextParser, PlainTextParser
 from applypilot.interfaces import (
@@ -37,8 +37,8 @@ from applypilot.matching.matchers import (
 )
 from applypilot.rag.chunkers import FixedSizeChunker, WholeDocumentChunker
 from applypilot.rag.embedders import HashingEmbedder, OpenAICompatEmbedder
-from applypilot.rag.profile import load_profile
-from applypilot.rag.retriever import ProfileRetriever
+from applypilot.rag.profile import is_example, load_profile
+from applypilot.rag.retriever import HybridRetriever, ProfileRetriever
 from applypilot.rag.stores import InMemoryVectorStore
 from applypilot.security.guards import HeuristicGuard, LLMGuard, NoGuard
 from applypilot.tracker.sqlite import SQLiteTracker
@@ -85,6 +85,7 @@ GUARDS: dict[str, Callable[[Deps], InjectionGuard]] = {
 EXTRACTORS: dict[str, Callable[[Deps], SkillExtractor]] = {
     "keyword": lambda d: KeywordExtractor(),
     "llm": lambda d: LLMExtractor(d.llm),
+    "llm_pieces": lambda d: PieceExtractor(d.llm),
 }
 CHUNKERS: dict[str, Callable[[Deps], Chunker]] = {
     "whole_doc": lambda d: WholeDocumentChunker(),
@@ -98,6 +99,10 @@ EMBEDDERS: dict[str, Callable[[Deps], Embedder]] = {
 }
 STORES: dict[str, Callable[[Deps], VectorStore]] = {
     "memory": lambda d: InMemoryVectorStore(),
+}
+RETRIEVERS: dict[str, Callable[[Deps], ProfileRetriever]] = {
+    "semantic": lambda d: _retriever(ProfileRetriever, d),
+    "hybrid": lambda d: _retriever(HybridRetriever, d),
 }
 MATCHERS: dict[str, Callable[[Deps], Matcher]] = {
     "lexical": lambda d: LexicalMatcher(top_k=d.settings.components.top_k),
@@ -133,6 +138,7 @@ class Components(PostingStages):
     matcher: Matcher
     writer: Writer
     tracker: Tracker
+    example_profile: bool = False  # the made-up resume is in use, not yours
 
     @property
     def llm(self) -> LLMClient:
@@ -148,6 +154,16 @@ def _pick[T](table: Mapping[str, Callable[[Deps], T]], stage: str, deps: Deps) -
         options = ", ".join(sorted(table))
         raise ValueError(f"Unknown {stage} {name!r}. Options: {options}") from None
     return factory(deps)
+
+
+def _retriever(kind: type[ProfileRetriever], deps: Deps) -> ProfileRetriever:
+    return kind(
+        chunker=_pick(CHUNKERS, "chunker", deps),
+        embedder=_pick(EMBEDDERS, "embedder", deps),
+        store=_pick(STORES, "store", deps),
+        query_prefix=deps.settings.embedding.query_prefix,
+        document_prefix=deps.settings.embedding.document_prefix,
+    )
 
 
 def build_posting_stages(settings: Settings, llm: LLMClient | None = None) -> PostingStages:
@@ -166,14 +182,9 @@ def _posting_stages(deps: Deps) -> PostingStages:
 def build_components(settings: Settings, llm: LLMClient | None = None) -> Components:
     """Build every stage. Pass ``llm`` to use your own client (tests pass a FakeLLM)."""
     deps = Deps(settings, llm)
-    retriever = ProfileRetriever(
-        chunker=_pick(CHUNKERS, "chunker", deps),
-        embedder=_pick(EMBEDDERS, "embedder", deps),
-        store=_pick(STORES, "store", deps),
-        query_prefix=settings.embedding.query_prefix,
-        document_prefix=settings.embedding.document_prefix,
-    )
-    chunks = retriever.index(load_profile(settings.profile_dir))
+    retriever = _pick(RETRIEVERS, "retriever", deps)
+    profile = load_profile(settings.profile_dir)
+    chunks = retriever.index(profile)
     logger.info("Indexed %d profile chunk(s) from %s", chunks, settings.profile_dir)
     posting = _posting_stages(deps)
     return Components(
@@ -187,4 +198,5 @@ def build_components(settings: Settings, llm: LLMClient | None = None) -> Compon
         matcher=_pick(MATCHERS, "matcher", deps),
         writer=_pick(WRITERS, "writer", deps),
         tracker=SQLiteTracker(settings.db_path),
+        example_profile=is_example(profile),
     )

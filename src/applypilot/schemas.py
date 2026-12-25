@@ -9,9 +9,9 @@ from applypilot.observability.tracing import SpanRecord
 
 Trust = Literal["trusted", "untrusted"]
 ApplicationStatus = Literal["pending_review", "approved", "rejected"]
-# Why a run ended. A pipeline always finishes; an agent can also run out of steps or stop
-# calling tools, and then the draft may be missing or incomplete.
-StopReason = Literal["finished", "max_steps", "no_tool_call"]
+# Why a run ended. A pipeline finishes or raises an error; an agent can also stop early with
+# what it has so far, and then the draft may be missing or incomplete.
+StopReason = Literal["finished", "max_steps", "no_tool_call", "token_limit", "context_full"]
 
 
 class Document(BaseModel):
@@ -49,8 +49,11 @@ class Evidence(BaseModel):
 class SkillMatch(BaseModel):
     requirement: Requirement
     covered: bool
+    checked: bool = True  # False: the check itself failed, so "not covered" is only a guess
     evidence: list[Evidence] = Field(default_factory=list)
     reason: str | None = None  # a matcher's explanation, when it gives one
+    # Set when the only proof is a line that never names the skill: a person should check it.
+    indirect_quote: str | None = None
 
 
 class MatchReport(BaseModel):
@@ -61,6 +64,12 @@ class MatchReport(BaseModel):
 
     def gap_skills(self) -> list[str]:
         return [m.requirement.skill for m in self.matches if not m.covered]
+
+    def unchecked_skills(self) -> list[str]:
+        return [m.requirement.skill for m in self.matches if not m.checked]
+
+    def indirect_skills(self) -> list[str]:
+        return [m.requirement.skill for m in self.matches if m.indirect_quote]
 
 
 class DraftBullet(BaseModel):
@@ -74,6 +83,9 @@ class Draft(BaseModel):
 
     def as_text(self) -> str:
         return "\n".join([*(b.text for b in self.bullets), self.cover_note])
+
+    def is_empty(self) -> bool:
+        return not self.as_text().strip()
 
 
 class ApplicationCreate(BaseModel):
@@ -91,6 +103,13 @@ class ApplicationRecord(ApplicationCreate):
     created_at: datetime
 
 
+class SaveReceipt(BaseModel):
+    """The tracker's answer to a save. Saving the same thing again returns the first id."""
+
+    id: int
+    is_new: bool
+
+
 class RunResult(BaseModel):
     """Everything one run produced. Every orchestrator returns this, so evals can compare them."""
 
@@ -100,7 +119,9 @@ class RunResult(BaseModel):
     draft: Draft
     status: ApplicationStatus
     application_id: int | None = None
+    already_saved: bool = False  # approved, but this exact application was in the tracker
     stop_reason: StopReason = "finished"
+    warnings: list[str] = Field(default_factory=list)  # what to know before you approve
     trace: list[SpanRecord] = Field(default_factory=list)
 
     def to_application(self) -> ApplicationCreate:

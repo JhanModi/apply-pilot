@@ -16,6 +16,23 @@ def skill_pattern(skill: str) -> re.Pattern[str]:
     return re.compile(rf"(?<![\w+#]){escaped}(?![\w+#])", re.IGNORECASE)
 
 
+def names_skill(text: str, skill: str) -> bool:
+    """True if ``text`` has the skill's name as whole words: singular or plural, and written
+    together or apart ("frontend" is "front-end" and "front end")."""
+    text, name = text.replace("-", " "), skill.replace("-", " ").strip()
+    other = name[:-1] if name.lower().endswith("s") else f"{name}s"
+    return any(_name_pattern(form).search(text) for form in (name, other) if form)
+
+
+@lru_cache(maxsize=1024)
+def _name_pattern(name: str) -> re.Pattern[str]:
+    letters = "".join(name.split())
+    if len(letters) < 6:  # too short to allow gaps: "Go" isn't "G o"
+        return skill_pattern(name)
+    spelled = r"\s*".join(map(re.escape, letters))
+    return re.compile(rf"(?<![\w+#]){spelled}(?![\w+#])", re.IGNORECASE)
+
+
 def tokenize(text: str) -> list[str]:
     return TOKEN_RE.findall(text.lower())
 

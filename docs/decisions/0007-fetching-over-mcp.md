@@ -41,6 +41,8 @@ for this reason.
   question was the only thing left to stop it, and did.
 - The protection is only as good as the reading: a user who says yes without looking at the
   address can still leak data.
-- A yes covers the redirects that follow. They can't carry anything the address didn't.
+- A yes covers the redirects that follow. They can't carry anything the address didn't. The same
+  goes for the lookup of a Greenhouse job number (added in 0009), which the question mentions.
 - Only the guard reads long pages in pieces. The pipeline's other steps can still fail on a very
-  long one (about twice the longest real page we tried); that belongs to failure handling.
+  long one (about twice the longest real page we tried); that belongs to failure handling. (Done:
+  see 0008.)

@@ -38,4 +38,4 @@ so an `approved=true` argument would let it approve its own work.
 - Saved text can come from a posting, and other agents now read it back. The server's
   instructions say it is data, which is a request, not a guarantee.
 - A client that repeats an approved save would store it twice. Handling that belongs to the
-  failure-handling step.
+  failure-handling step. (Done: see 0008.)
