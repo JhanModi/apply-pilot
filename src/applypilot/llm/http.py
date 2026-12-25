@@ -6,6 +6,7 @@ from typing import Any
 import httpx
 from pydantic import SecretStr
 
+from applypilot.config import LLMSettings
 from applypilot.errors import ContextLengthError, LLMError, LLMUnavailableError
 from applypilot.retry import with_retry
 
@@ -57,6 +58,18 @@ class ModelServer:
             raise self.unexpected_reply()
         return data
 
+    def models(self) -> list[str]:
+        """The models it offers. Asked once: this is for showing whether it is there."""
+        try:
+            data = self._http.get("models").raise_for_status().json()
+            return sorted(str(model["id"]) for model in data["data"])
+        except httpx.HTTPStatusError as exc:
+            raise self._explain(exc.response) from exc
+        except httpx.HTTPError as exc:
+            raise self._no_answer(exc) from exc
+        except (ValueError, LookupError, TypeError) as exc:
+            raise self.unexpected_reply() from exc
+
     def unexpected_reply(self) -> LLMUnavailableError:
         return LLMUnavailableError(
             f"{self.base_url} answered, but not like an OpenAI-compatible model server. "
@@ -102,6 +115,19 @@ class ModelServer:
 
     def close(self) -> None:
         self._http.close()
+
+
+STATUS_TIMEOUT_S = 3.0
+
+
+def list_models(settings: LLMSettings, transport: httpx.BaseTransport | None = None) -> list[str]:
+    server = ModelServer(
+        settings.base_url, settings.model, settings.api_key, STATUS_TIMEOUT_S, transport
+    )
+    try:
+        return server.models()
+    finally:
+        server.close()
 
 
 def _message(response: httpx.Response) -> str:

@@ -102,7 +102,7 @@ def _take_turns(
 
 def _run_tool(by_name: dict[str, Tool], call: ToolCall, tracer: Tracer) -> str:
     tool = by_name.get(call.name)
-    with tracer.span(tool.name if tool else "unknown_tool") as span:
+    with tracer.span(tool.name if tool else "unknown_tool", asked=call.arguments) as span:
         try:
             if tool is None:
                 raise ToolError(f"There is no tool {call.name!r}. Use: {', '.join(by_name)}.")
@@ -112,7 +112,9 @@ def _run_tool(by_name: dict[str, Tool], call: ToolCall, tracer: Tracer) -> str:
                 error = exc.errors()[0]
                 where = ".".join(str(part) for part in error["loc"]) or "arguments"
                 raise ToolError(f"Invalid arguments: {where}: {error['msg']}.") from exc
-            return tool.run(args)
+            result = tool.run(args)
+            span["answered"] = result
+            return result
         except ToolError as exc:
             span["tool_error"] = str(exc)
             return f"ERROR: {exc}"

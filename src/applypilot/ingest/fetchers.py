@@ -114,12 +114,13 @@ class WebFetcher:
             raise FetchError(f"{site} took too long to answer.") from exc
         except (httpx.HTTPError, httpx.InvalidURL) as exc:
             raise FetchError(f"The page at {site} could not be opened.") from exc
-        posting = self._from_greenhouse(source, text) or text
-        return Document(source=source, text=posting, trust="untrusted")
+        title, posting = self._from_greenhouse(source, text) or ("", text)
+        return Document(source=source, title=title, text=posting, trust="untrusted")
 
-    def _from_greenhouse(self, source: str, page: str) -> str | None:
-        """The posting as Greenhouse has it. The request holds the job number from ``source``
-        and a board name, nothing else, and any trouble just means "use the page"."""
+    def _from_greenhouse(self, source: str, page: str) -> tuple[str, str] | None:
+        """The title and the posting as Greenhouse has them. The request holds the job number
+        from ``source`` and a board name, nothing else, and any trouble just means "use the
+        page"."""
         for address in _greenhouse_jobs(source, page):
             try:
                 job = json.loads(with_retry(partial(self._download, address)))
@@ -127,7 +128,9 @@ class WebFetcher:
             except (httpx.HTTPError, FetchError, PermissionError, ValueError, KeyError, TypeError):
                 continue
             if content:
-                return f"<h1>{escape(str(title))}</h1>\n{unescape(str(content))}"
+                names = [str(name) for name in (title, job.get("company_name")) if name]
+                page = f"<h1>{escape(str(title))}</h1>\n{unescape(str(content))}"
+                return " at ".join(names), page
         return None
 
     def _download(self, source: str) -> str:

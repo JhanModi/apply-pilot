@@ -9,6 +9,7 @@ from applypilot.errors import ContextLengthError, LLMOutputError
 from applypilot.interfaces import Retriever
 from applypilot.llm.base import ChatMessage, LLMClient
 from applypilot.llm.structured import chat_json
+from applypilot.observability.tracing import add_to_current_span
 from applypilot.schemas import MatchReport, Requirement, SkillMatch
 from applypilot.textutils import names_skill, skill_pattern
 
@@ -113,6 +114,7 @@ class LLMJudgeMatcher:
                     requirement=requirement, covered=False, checked=False, reason=NOT_CHECKED
                 )
             matches.append(match)
+            add_to_current_span(checked=1)  # one skill can take seconds: this shows progress
         if matches and not any(m.checked for m in matches):
             raise failure
         return MatchReport(matches=matches)
@@ -207,5 +209,6 @@ class CitedLLMJudgeMatcher(LLMJudgeMatcher):
             covered=verdict.has_skill,
             evidence=quoted if verdict.has_skill else [],
             reason=verdict.reason.strip(),
+            quote=verdict.quote.strip() if verdict.has_skill else None,
             indirect_quote=None if named or not verdict.has_skill else verdict.quote.strip(),
         )

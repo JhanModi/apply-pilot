@@ -11,6 +11,7 @@ from applypilot.schemas import (
     ApplicationRecord,
     ApplicationStatus,
     Document,
+    PostingLine,
     RunResult,
     StopReason,
 )
@@ -30,8 +31,22 @@ def load_posting(c: PostingStages, tracer: Tracer, source: str) -> Document:
                 "save the posting as a .txt file instead."
             )
     with tracer.span("guard"):
-        posting = c.guard.protect(posting)
-    return posting
+        safe = c.guard.protect(posting)
+    return safe.model_copy(update={"lines": _mark_removed(posting.text, safe.text)})
+
+
+def _mark_removed(before: str, after: str) -> list[PostingLine]:
+    """Every line of the posting, and whether the guard took it out. Guards only drop lines,
+    so what is left is in the same order."""
+    kept = iter(after.split("\n"))
+    expected = next(kept, None)
+    lines: list[PostingLine] = []
+    for line in before.split("\n"):
+        removed = line != expected
+        lines.append(PostingLine(text=line, removed=removed))
+        if not removed:
+            expected = next(kept, None)
+    return lines
 
 
 def review_and_save(

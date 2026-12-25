@@ -1,0 +1,197 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@custom-variant dark (&:is(.dark *));
+
+:root {
+  --radius: 0.5rem;
+
+  --background: #fafafa;
+  --card: #ffffff;
+  --popover: #ffffff;
+  --foreground: #18181b;
+  --card-foreground: #18181b;
+  --popover-foreground: #18181b;
+  --primary: #18181b;
+  --primary-foreground: #fafafa;
+  --secondary: #f4f4f5;
+  --secondary-foreground: #18181b;
+  --muted: #f4f4f5;
+  --muted-foreground: #71717a;
+  --accent: #f4f4f5;
+  --accent-foreground: #18181b;
+  --destructive: #dc2626;
+  --border: #e4e4e7;
+  --input: #e4e4e7;
+  --ring: #6366f1;
+
+  /* The one accent: what is selected, focused or in progress. */
+  --brand: #6366f1;
+  --brand-ink: #4f46e5;
+  --brand-wash: #eef2ff;
+
+  /* What your resume says about a skill. Each also has its own icon and its own line, so
+     none of them depends on color. */
+  --shown: #16a34a;
+  --shown-ink: #15803d;
+  --shown-wash: #dcfce7;
+  --unproven: #d97706;
+  --unproven-ink: #92400e;
+  --unproven-wash: #fef3c7;
+  --missing: #a1a1aa;
+  --missing-ink: #52525b;
+  --missing-wash: #f0f0f2;
+  --removed-ink: #b91c1c;
+  --removed-wash: #fef2f2;
+
+  /* Charts. Checked for color blindness against the card color in both themes. */
+  --chart-1: #6366f1;
+  --chart-2: #f47230;
+  --chart-quiet: #a1a1aa;
+}
+
+.dark {
+  --background: #0f0f11;
+  --card: #18181b;
+  --popover: #1c1c20;
+  --foreground: #f4f4f5;
+  --card-foreground: #f4f4f5;
+  --popover-foreground: #f4f4f5;
+  --primary: #f4f4f5;
+  --primary-foreground: #18181b;
+  --secondary: #27272a;
+  --secondary-foreground: #f4f4f5;
+  --muted: #232327;
+  --muted-foreground: #a1a1aa;
+  --accent: #27272a;
+  --accent-foreground: #f4f4f5;
+  --destructive: #f87171;
+  --border: #2a2a2f;
+  --input: #35353b;
+  --ring: #818cf8;
+
+  --brand: #7c83f7;
+  --brand-ink: #a5b4fc;
+  --brand-wash: #232447;
+
+  --shown: #22c55e;
+  --shown-ink: #86efac;
+  --shown-wash: #143222;
+  --unproven: #f59e0b;
+  --unproven-ink: #fcd34d;
+  --unproven-wash: #3a2a0c;
+  --missing: #71717a;
+  --missing-ink: #a1a1aa;
+  --missing-wash: #2a2a2f;
+  --removed-ink: #fca5a5;
+  --removed-wash: #3b1a1c;
+
+  --chart-1: #7c83f7;
+  --chart-2: #e76624;
+  --chart-quiet: #71717a;
+}
+
+@theme inline {
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-brand: var(--brand);
+  --color-brand-ink: var(--brand-ink);
+  --color-brand-wash: var(--brand-wash);
+  --color-shown: var(--shown);
+  --color-shown-ink: var(--shown-ink);
+  --color-shown-wash: var(--shown-wash);
+  --color-unproven: var(--unproven);
+  --color-unproven-ink: var(--unproven-ink);
+  --color-unproven-wash: var(--unproven-wash);
+  --color-missing: var(--missing);
+  --color-missing-ink: var(--missing-ink);
+  --color-missing-wash: var(--missing-wash);
+  --color-removed-ink: var(--removed-ink);
+  --color-removed-wash: var(--removed-wash);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-quiet: var(--chart-quiet);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html {
+    scrollbar-color: var(--missing) transparent;
+  }
+  body {
+    @apply bg-background text-foreground antialiased;
+    font-feature-settings: "ss01", "cv11";
+  }
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+}
+
+/* A skill marked in a posting, as with a highlighter. */
+@utility mark-skill {
+  border-radius: 3px;
+  padding: 1px 3px;
+  margin: 0 -1px;
+  color: inherit;
+  text-decoration-line: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 4px;
+  box-decoration-break: clone;
+  transition: box-shadow 120ms ease-out;
+}
+@utility mark-shown {
+  background: var(--shown-wash);
+  text-decoration-color: var(--shown);
+  text-decoration-style: solid;
+}
+@utility mark-unproven {
+  background: var(--unproven-wash);
+  text-decoration-color: var(--unproven);
+  text-decoration-style: dashed;
+}
+@utility mark-missing {
+  background: var(--missing-wash);
+  text-decoration-color: var(--missing);
+  text-decoration-style: dotted;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

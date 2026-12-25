@@ -168,6 +168,7 @@ def test_a_quote_that_never_names_the_skill_is_marked_for_you_to_check() -> None
     report = CitedLLMJudgeMatcher(llm).match(skills, scores)
     assert report.covered_skills() == ["Microservices"]  # still the model's call...
     assert report.matches[0].indirect_quote == "Built an API"  # ...but you see why
+    assert report.matches[0].quote == "Built an API"
     assert report.indirect_skills() == ["Microservices"]  # a gap needs no check
 
 

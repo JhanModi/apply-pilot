@@ -191,6 +191,8 @@ class SingleAgentOrchestrator:
         matches = list(work.matches.values())
         return RunResult(
             posting_source=source,
+            title=posting.title,
+            posting=posting.lines,
             requirements=[m.requirement for m in matches],
             report=MatchReport(matches=matches),
             draft=work.draft,

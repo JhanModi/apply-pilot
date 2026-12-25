@@ -25,6 +25,7 @@ data/profile/*
 data/postings/
 data/resumes/
 data/*.db
+data/web_settings.json
 
 # Eval outputs (copy the numbers you want to keep into README.md)
 evals/results/*

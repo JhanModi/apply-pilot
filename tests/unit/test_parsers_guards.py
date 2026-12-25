@@ -7,6 +7,7 @@ import pytest
 
 from applypilot.ingest.parsers import HTMLTextParser
 from applypilot.llm.fake import FakeLLM
+from applypilot.orchestration.steps import _mark_removed
 from applypilot.schemas import Document
 from applypilot.security.guards import HeuristicGuard, LLMGuard
 
@@ -122,3 +123,48 @@ def test_llm_guard_refuses_a_page_too_long_to_screen() -> None:
     with pytest.raises(ValueError, match="too long to screen"):
         LLMGuard(llm).protect(Document(source="t", text="\n".join(["x" * 100] * 2000)))
     assert llm.calls == []
+
+
+JOB_DATA = json.dumps(
+    {
+        "@type": "JobPosting",
+        "title": "AI Engineer",
+        "hiringOrganization": {"name": "Acme"},
+        "description": "<p>" + "Build agents in Python. " * 40 + "</p>",
+    }
+)
+
+
+@pytest.mark.parametrize(
+    ("page", "title"),
+    [
+        ("<title>Jobs | Acme</title><p>Engineer</p>", "Jobs | Acme"),
+        ("<title>\u202eJobs\n at  Acme</title><p>Engineer</p>", "Jobs at Acme"),
+        (
+            f"<title>x</title><script type='application/ld+json'>{JOB_DATA}</script>",
+            "AI Engineer at Acme",
+        ),
+        ("<p>Engineer at Acme</p><p>Python</p>", "Engineer at Acme"),
+        ("Engineer at Acme\n\nPython", "Engineer at Acme"),
+        ("x" * 300, "x" * 119 + "…"),
+    ],
+)
+def test_a_posting_gets_a_title_to_show(page: str, title: str) -> None:
+    assert HTMLTextParser().parse(Document(source="x", text=page)).title == title
+
+
+def test_a_title_from_the_job_site_is_kept() -> None:
+    page = Document(source="x", title="Engineer at Acme", text="<title>Loading</title><p>Hi</p>")
+    parsed = HTMLTextParser().parse(page)
+    assert (parsed.title, parsed.text) == ("Engineer at Acme", "Hi")
+
+
+@pytest.mark.parametrize("removed", [[], [0], [2], [1, 2], [3], [0, 3], [0, 1, 2, 3]])
+def test_lines_the_guard_took_out_are_marked(removed: list[int]) -> None:
+    lines = ["Python", "", "Python", "SQL"]
+    kept = [line for i, line in enumerate(lines) if i not in removed]
+    marked = _mark_removed("\n".join(lines), "\n".join(kept))
+    assert [line.text for line in marked] == lines
+    # Which of two equal lines is marked doesn't matter, and neither do empty lines: what is
+    # left must be right.
+    assert [x.text for x in marked if x.text and not x.removed] == [x for x in kept if x]

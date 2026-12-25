@@ -21,6 +21,7 @@ from applypilot.schemas import (
     Requirement,
     RunResult,
     SaveReceipt,
+    Stage,
 )
 
 
@@ -111,6 +112,14 @@ class Tracker(Protocol):
 
     def latest_for(self, posting_source: str) -> ApplicationRecord | None:
         """The newest application saved for this posting, if there is one."""
+        ...
+
+    def set_stage(self, application_id: int, stage: Stage) -> ApplicationRecord | None:
+        """Note how far it has come. None if there is no such application."""
+        ...
+
+    def delete(self, application_id: int) -> bool:
+        """False if there was no such application."""
         ...
 
 

@@ -8,11 +8,13 @@ approve.
 Job postings are untrusted web content, so the project also measures how well the agent
 resists prompt injection hidden inside them.
 
+![A posting with every skill marked: shown by the resume, needs a check, or missing. Two lines with hidden orders to an AI are crossed out.](docs/images/analysis.png)
+
 **Status:** improving one stage at a time. Done: skeleton, baseline, matching (an LLM
 judge that must quote your profile), the writer's citations (groundedness 0.58 -> 0.93) and
 the injection guard (an LLM detector: attacks that worked on the injection dev set 3/10 ->
 0/10). A single agent with its own tool loop was built and measured, and lost to the
-pipeline. Other assistants can open postings and use the tracker through an MCP server.
+pipeline. A web app shows every skill in the posting next to the resume line that proves it. Other assistants can open postings and use the tracker through an MCP server.
 Hiccups, very long pages, runaway costs and double saves are handled. It reads PDF and Word
 resumes and most job links, and was tested on 18 real postings for AI, forward deployed and
 software engineers: on the 9 it was never tuned on, it finds 86% of the skills, and for 89% of
@@ -44,16 +46,29 @@ ollama pull qwen3.5:4b                    # the LLM
 ollama pull nomic-embed-text              # the embedding model
 uv sync                                   # create .venv and install everything
 uv run applypilot doctor                  # check config, profile, database, LLM, embeddings
+```
+
+Build the web app once (needs [Node.js](https://nodejs.org) 20 or newer), then start it and open
+<http://localhost:8000>:
+
+```powershell
+npm --prefix web ci
+npm --prefix web run build
+uv run applypilot web
+```
+
+Or stay on the command line:
+
+```powershell
 uv run applypilot run data/samples/postings/ml_engineer_coop.txt
 uv run applypilot run https://job-boards.greenhouse.io/<company>/jobs/<id>   # or a link
 uv run applypilot list                    # saved applications
-uv run uvicorn applypilot.api.main:app --reload   # API docs at http://localhost:8000/docs
 ```
 
 To use it from Claude Code or another MCP client, see "ApplyPilot over MCP" below.
 
-Then put your own resume (PDF, `.docx`, Markdown or text) and project notes in
-`data/profile/` (git-ignored). Until you do, drafts are about a made-up example student, and
+Then add your own resume (PDF, `.docx`, Markdown or text) and project notes in the web app's
+Settings, or put them in `data/profile/` (git-ignored). Until you do, drafts are about a made-up example student, and
 say so. Links to Greenhouse, Lever, Ashby and Workday jobs work, and so do most companies' own
 career pages. If a page needs a login (LinkedIn) or comes back empty, save the text to a `.txt`
 file in `data/` and pass that instead. No Ollama? `uv run applypilot --config
@@ -72,7 +87,20 @@ uv run python -m evals.matching --config configs/experiments/baseline.toml --swe
 uv run python -m evals.injection --config configs/experiments/inject-1-llm-guard.toml  # attacks
 uv run python -m evals.collect --dataset evals/datasets/real_dev.jsonl    # download the real postings
 uv run python -m evals.run --dataset evals/datasets/real_dev.jsonl --profile data/resumes/towson
+uv run python -m evals.scoreboard         # collect the eval numbers the Playground shows
 uv run pre-commit install                 # run the checks on every commit
+```
+
+The web app is in `web/`. Run the server and the pages side by side, and edits show up at once at
+<http://localhost:3000>:
+
+```powershell
+uv run applypilot web                     # the API; its docs are at http://localhost:8000/docs
+npm --prefix web run dev
+npm --prefix web test                     # unit tests; also: run lint, run typecheck
+npm --prefix web run e2e                  # browser tests, in your own Chrome, without a model
+uv run python -m applypilot.api.openapi   # after changing the API, then:
+npm --prefix web run types
 ```
 
 CI (`.github/workflows/ci.yml`) runs all of these on every push. Tests use a scripted fake
@@ -439,6 +467,30 @@ approved one) and opened one live posting. Those are smoke tests, not scores.
 Why it works this way: `docs/decisions/0006-tracker-over-mcp.md` and
 `0007-fetching-over-mcp.md`.
 
+## The web app
+
+`uv run applypilot web` serves it, only to your own computer. There is no account and nothing is
+sent anywhere, except to the model server in your `.env` (Ollama on this machine by default).
+
+| Page | What it is for |
+|---|---|
+| Overview | where your applications stand, drafts waiting for you, and the skills your resume most often lacks |
+| New application | paste a link or the text; watch each step, leave, or stop it |
+| Analysis | the posting itself with every skill marked: shown, needs a check, or missing. Click one for the resume line behind it. Lines left out as attacks are crossed out |
+| Draft | edit the bullets and the cover note. Every change is checked against your resume. Nothing is saved until you approve |
+| Tracker | your applications by stage, from saved to offer |
+| Playground | run one posting through two or three setups, then compare time, tokens, tool calls, evidence and answers; or browse the eval results |
+| Settings | your resume (and the exact text ApplyPilot reads in it), the model, and the default setup |
+
+![Two runs of one posting on the same time scale, the skill they disagree on, and every step of the agent](docs/images/playground.png)
+
+How it is built: Next.js, TypeScript, Tailwind, shadcn/ui and Recharts, exported to plain files
+that FastAPI serves, so there is one program to start. The types of every API call are generated
+from the API. Runs wait in a queue, one at a time, because they share one GPU. The browser tests
+include accessibility checks of every page in light and dark mode.
+
+Why it works this way: `docs/decisions/0010-web-app.md`.
+
 ## When things go wrong
 
 Each kind of failure gets one of four answers: try again, make it smaller, carry on and say
@@ -448,7 +500,7 @@ so, or stop with a message that says what to do.
 |---|---|---|
 | The model server or the posting's site is briefly busy, or drops the connection | the run fails | up to 3 tries, 0.5 s and 1 s apart (or as long as the server asks, up to 10 s) |
 | Ollama is off, or a model isn't pulled | "Client error '404 Not Found'" | "run: ollama pull qwen3.5:4b" |
-| The API starts before Ollama | it crashes | it starts; `/analyze` answers 503 until Ollama is back |
+| The API starts before Ollama | it crashes | it starts; `/api/analyze` answers 503 until Ollama is back |
 | A page longer than the model's window | the run fails | skills are read from each half; the writer gets the top of the page and the lines that name a skill |
 | The model's reply is cut off | broken JSON, tried again with an even longer prompt | never used; treated as "too long" |
 | One skill's check gives no usable answer | the run fails | that skill counts as a gap, with a warning |
@@ -489,12 +541,13 @@ Why it works this way: `docs/decisions/0008-failure-handling.md`.
 | Injection guard | the same local LLM as a detector, one call per posting (more for long pages) |
 | Tracker | SQLite, also served over MCP with the official `mcp` SDK (free, runs locally) |
 | API | FastAPI + Uvicorn |
+| Web app | Next.js, Tailwind and shadcn/ui, exported to plain files; no hosting needed |
 | Tracing | in-process now; OpenTelemetry + self-hosted Arize Phoenix or Langfuse later |
 | CI | GitHub Actions (free for public repos) |
 | Deploy | Docker; a free tier such as Hugging Face Spaces later |
 
 Why: `docs/decisions/`, from `0001-zero-dollar-stack.md` to
-`0009-real-postings-and-resumes.md`.
+`0010-web-app.md`.
 
 ## Layout
 
@@ -518,8 +571,11 @@ src/applypilot/
   orchestration/    pipeline (default), tool-calling loop, single agent; multi-agent later
   llm/              provider-neutral LLM client (Ollama and other OpenAI-compatible APIs)
   observability/    logging and tracing
-  api/              FastAPI app
+  runs/             background runs: queue, live progress, history
+  scoreboard.py     eval results in the form the Playground shows
+  api/              FastAPI app; also serves the web app
   cli.py            the applypilot command
+web/                the web app (Next.js)
 evals/              eval harness, metrics, labelled datasets, downloader for the real postings
 configs/experiments one TOML per experiment
 data/               sample postings; your profile and downloaded postings (git-ignored)
@@ -531,7 +587,8 @@ tests/              unit and integration tests
 - **Week 1:** baseline components (done); improve matching, writer citations and the
   injection guard (all done); a single agent with a tool-calling loop written from
   scratch, measured against the pipeline (done).
-- **Week 2 (done):** MCP server for the tracker and fetcher, with approval; failure handling.
+- **Week 2 (done):** MCP server for the tracker and fetcher, with approval; failure handling;
+  a web app with a Playground.
 - **Week 3:** multi-agent version (analyzer, matcher, writer, critic) compared with the single agent.
 - **Week 4:** about 30 labelled postings (18 real ones done), groundedness and injection evals, tracing.
 - **Week 5:** deploy, results table, architecture diagram, 2-minute demo.

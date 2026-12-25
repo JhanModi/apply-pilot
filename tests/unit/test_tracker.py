@@ -75,3 +75,34 @@ def test_database_trouble_is_one_readable_error(tmp_path: Path) -> None:
     conn.close()
     with pytest.raises(TrackerError, match="no such table"):
         tracker.save(application())
+
+
+def test_a_database_from_before_stages_existed_still_works(tmp_path: Path) -> None:
+    tracker = SQLiteTracker(tmp_path / "tracker.db")
+    old = tracker.save(application()).id
+    with sqlite3.connect(tracker.db_path) as conn:
+        conn.execute("DROP TABLE stage_changes")
+        # Saved before applications had a title.
+        conn.execute("UPDATE applications SET payload = json_remove(payload, '$.title')")
+    conn.close()
+
+    tracker = SQLiteTracker(tracker.db_path)
+    record = tracker.get(old)
+    assert record is not None
+    assert (record.stage, record.title) == ("saved", "")
+    moved = tracker.set_stage(old, "applied")
+    assert moved is not None
+    assert [change.stage for change in moved.history] == ["saved", "applied"]
+    assert moved.history[0].at == record.created_at
+
+
+def test_deleting_an_application_deletes_only_that_one(tmp_path: Path) -> None:
+    tracker = SQLiteTracker(tmp_path / "tracker.db")
+    first, second = tracker.save(application()).id, tracker.save(application("Other")).id
+    tracker.set_stage(first, "applied")
+    tracker.set_stage(second, "offer")
+    assert tracker.delete(first)
+    assert not tracker.delete(first)
+    [left] = tracker.recent()
+    assert (left.id, left.stage) == (second, "offer")
+    assert tracker.set_stage(first, "applied") is None

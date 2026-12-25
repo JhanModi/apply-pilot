@@ -17,7 +17,7 @@ from applypilot.llm.fake import FakeLLM
 from applypilot.llm.openai_compat import OpenAICompatClient
 from applypilot.llm.prompts import posting_block
 from applypilot.llm.structured import chat_json
-from applypilot.observability.tracing import Tracer
+from applypilot.observability.tracing import SpanRecord, Tracer, add_to_current_span, watch_spans
 from applypilot.rag.embedders import OpenAICompatEmbedder
 from applypilot.schemas import Document
 
@@ -219,3 +219,28 @@ def test_a_reply_that_was_cut_off_is_never_used() -> None:
         chat_json(client, [ChatMessage(role="user", content="?")], Answer)
     assert len(calls) == 1  # asking again with an even longer prompt can't help
     assert tracer.spans[0].attributes["input_tokens"] == 4000  # it still counts as spent
+
+
+def test_a_run_can_be_followed_and_stopped_from_outside() -> None:
+    seen: list[tuple[str, bool, dict[str, Any]]] = []
+
+    def watch(span: SpanRecord, ended: bool) -> None:
+        seen.append((span.name, ended, span.attributes))
+        if span.attributes.get("checked") == 2 and not ended:
+            raise RuntimeError("stop")
+
+    tracer = Tracer()
+    with watch_spans(watch), pytest.raises(RuntimeError, match="stop"), tracer.span("match"):
+        for _ in range(3):
+            add_to_current_span(checked=1)
+    assert seen == [
+        ("match", False, {}),
+        ("match", False, {"checked": 1}),
+        ("match", False, {"checked": 2}),
+        ("match", True, {"checked": 2}),
+    ]
+    assert tracer.spans[0].status == "error"
+
+    with tracer.span("write"):  # nobody is watching any more
+        add_to_current_span(checked=2)
+    assert len(seen) == 4

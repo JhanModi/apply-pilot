@@ -1,26 +1,28 @@
-"""HTTP API.
+"""The web app and its HTTP API.
 
-    uv run uvicorn applypilot.api.main:app --reload     ->  http://localhost:8000/docs
+    uv run applypilot web        ->  http://localhost:8000        (API docs: /docs)
 
-Human approval over HTTP is two calls: ``POST /analyze`` returns a draft and saves nothing;
-the client shows it to the user and calls ``POST /applications`` only after they approve.
+Human approval over HTTP is two calls: a run returns a draft and saves nothing; the client
+shows it to the user and calls ``/approve`` only after they agree.
 
 The server starts, and saved applications stay readable, even while the model server is off:
-only ``/analyze`` needs it, and says so with a 503 until it is back.
+only runs need it, and they say so until it is back.
 """
 
 import logging
-from collections.abc import AsyncIterator
+import mimetypes
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from threading import Lock
-from typing import Annotated
+from urllib.parse import urlsplit
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, status
+from fastapi import APIRouter, FastAPI, Request, Response, status
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from fastapi.staticfiles import StaticFiles
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from applypilot import __version__
-from applypilot.components import build_components
+from applypilot.api import applications, playground, profile, runs, settings_page
+from applypilot.api.state import State
 from applypilot.config import Settings, get_settings
 from applypilot.errors import (
     ApplyPilotError,
@@ -31,11 +33,7 @@ from applypilot.errors import (
     TokenLimitError,
     TrackerError,
 )
-from applypilot.interfaces import Orchestrator, Tracker
 from applypilot.observability.log import setup_logging
-from applypilot.orchestration import build_orchestrator
-from applypilot.schemas import ApplicationCreate, ApplicationRecord, RunResult
-from applypilot.tracker.sqlite import SQLiteTracker
 
 logger = logging.getLogger(__name__)
 
@@ -49,43 +47,17 @@ STATUS: dict[type[ApplyPilotError], int] = {
     TokenLimitError: status.HTTP_422_UNPROCESSABLE_CONTENT,
 }
 
+# Postings are strangers' text. React shows it as text, never as HTML; should that ever fail,
+# this still keeps anything in it from loading or sending something elsewhere.
+PAGE_RULES = (
+    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; "
+    "form-action 'none'; object-src 'none'"
+)
+API_DOCS = ("/docs", "/redoc")  # FastAPI's own pages load their script from a CDN
 
-class AnalyzeRequest(BaseModel):
-    source: str = Field(examples=["data/samples/postings/ml_engineer_coop.txt"])
-
-
-class Saved(BaseModel):
-    id: int
-
-
-class Pipeline:
-    """Builds the orchestrator when it is first needed, because indexing your profile takes
-    the embedding model. If that fails, the next request tries again."""
-
-    def __init__(self, settings: Settings) -> None:
-        self.settings = settings
-        self._orchestrator: Orchestrator | None = None
-        self._lock = Lock()  # requests run in threads: only one of them should build it
-
-    def get(self) -> Orchestrator:
-        with self._lock:
-            if self._orchestrator is None:
-                self._orchestrator = build_orchestrator(build_components(self.settings))
-            return self._orchestrator
-
-
-def get_tracker(request: Request) -> Tracker:
-    tracker: Tracker = request.app.state.tracker
-    return tracker
-
-
-def get_orchestrator(request: Request) -> Orchestrator:
-    pipeline: Pipeline = request.app.state.pipeline
-    return pipeline.get()
-
-
-TrackerDep = Annotated[Tracker, Depends(get_tracker)]
-OrchestratorDep = Annotated[Orchestrator, Depends(get_orchestrator)]
+# Windows can have ".js" down as plain text, and browsers refuse to run that.
+mimetypes.add_type("text/javascript", ".js")
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -94,13 +66,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         setup_logging(settings.log_level)
-        app.state.tracker = SQLiteTracker(settings.db_path)
-        app.state.pipeline = Pipeline(settings)
+        state = app.state.applypilot = State(settings)
         try:
-            app.state.pipeline.get()
-        except (LLMError, ProfileError) as exc:
+            state.workshop.orchestrator()
+        except (LLMError, ProfileError, ValueError) as exc:
             logger.warning("Started, but not ready to draft yet: %s", exc)
         yield
+        state.runs.close()
 
     app = FastAPI(title="ApplyPilot", version=__version__, lifespan=lifespan)
 
@@ -109,37 +81,38 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         code = STATUS.get(type(exc), status.HTTP_502_BAD_GATEWAY)
         return JSONResponse({"detail": str(exc)}, status_code=code)
 
+    @app.middleware("http")
+    async def protect(
+        request: Request, answer: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        """Other sites may not change anything here through your browser."""
+        origin = request.headers.get("origin")
+        changes = request.method not in ("GET", "HEAD", "OPTIONS")
+        if changes and origin and urlsplit(origin).hostname not in settings.allowed_hosts:
+            return JSONResponse(
+                {"detail": "Requests from other sites are not allowed."},
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+        response = await answer(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        if not request.url.path.startswith(API_DOCS):
+            response.headers["Content-Security-Policy"] = PAGE_RULES
+        return response
+
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_hosts)
+
     @app.get("/health")
     def health() -> dict[str, str]:
         return {"status": "ok", "version": __version__}
 
-    @app.post("/analyze")
-    def analyze(body: AnalyzeRequest, orchestrator: OrchestratorDep) -> RunResult:
-        """Run the pipeline on a saved posting or a URL and return the draft. Nothing is saved."""
-        try:
-            return orchestrator.run(body.source, approver=None)
-        except PermissionError as exc:
-            raise HTTPException(status.HTTP_403_FORBIDDEN, str(exc)) from exc
-        except FileNotFoundError as exc:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
-        except ValueError as exc:  # too large, too many redirects, no text
-            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
+    api = APIRouter(prefix="/api")
+    for part in (runs, applications, profile, playground, settings_page):
+        api.include_router(part.router)
+    app.include_router(api)
 
-    @app.post("/applications", status_code=status.HTTP_201_CREATED)
-    def save_application(body: ApplicationCreate, tracker: TrackerDep, reply: Response) -> Saved:
-        """Save a draft the user has approved. Sending the same one again is safe: it isn't
-        stored twice, and you get the first id back with a 200 instead of a 201."""
-        receipt = tracker.save(body, "approved")
-        if not receipt.is_new:
-            reply.status_code = status.HTTP_200_OK
-        return Saved(id=receipt.id)
-
-    @app.get("/applications")
-    def list_applications(
-        tracker: TrackerDep, limit: Annotated[int, Query(ge=1, le=200)] = 50
-    ) -> list[ApplicationRecord]:
-        return tracker.recent(limit)
-
+    if settings.web_dir.is_dir():  # last: it answers every address that is left
+        app.mount("/", StaticFiles(directory=settings.web_dir, html=True), name="web")
     return app
 
 

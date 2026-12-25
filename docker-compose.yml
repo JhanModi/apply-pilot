@@ -1,11 +1,11 @@
-# Runs the API in a container. Ollama stays on your machine (the host), which is the simplest
+# Runs the web app in a container. Ollama stays on your machine (the host), which is the simplest
 # free setup on Windows and macOS and lets it use your GPU.
-#   docker compose up --build    ->  http://localhost:8000/docs
+#   docker compose up --build    ->  http://localhost:8000
 services:
   api:
     build: .
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000" # only this computer: there is no login, and it can read your resume
     env_file:
       - path: .env
         required: false

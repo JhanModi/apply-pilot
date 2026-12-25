@@ -35,6 +35,8 @@ class PipelineOrchestrator:
 
         return RunResult(
             posting_source=source,
+            title=posting.title,
+            posting=posting.lines,
             requirements=requirements,
             report=report,
             draft=draft,

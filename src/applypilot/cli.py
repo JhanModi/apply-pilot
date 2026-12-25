@@ -120,6 +120,27 @@ def list_applications(
 
 
 @app.command()
+def web(
+    ctx: typer.Context,
+    port: Annotated[int, typer.Option(help="Where to serve it.")] = 8000,
+) -> None:
+    """Open the web app in your browser: http://localhost:8000. Only this computer can reach it."""
+    import uvicorn
+
+    from applypilot.api.main import create_app
+
+    settings: Settings = ctx.obj
+    if not settings.web_dir.is_dir():
+        console.print(
+            "[yellow]The pages aren't built yet, so there is only the API.[/] To build them "
+            "(needs Node.js 20 or newer): [bold]npm --prefix web ci[/], then "
+            "[bold]npm --prefix web run build[/]."
+        )
+    console.print(f"ApplyPilot is at [bold]http://localhost:{port}[/]. Press Ctrl+C to stop it.")
+    uvicorn.run(create_app(settings), host="127.0.0.1", port=port, log_level="warning")
+
+
+@app.command()
 def mcp(ctx: typer.Context) -> None:
     """Serve the tracker and the posting fetcher to MCP clients. A client starts this, not you."""
     from applypilot.mcp_server.server import build_server  # slow import, only needed here
@@ -190,10 +211,15 @@ def _check_embeddings(settings: Settings) -> str:
     return f"[green]ok[/] {target} gave a {len(vector)}-number vector in {seconds:.1f}s"
 
 
+def _short(value: object) -> str:
+    text = " ".join(str(value).split())
+    return text if len(text) <= 60 else f"{text[:59]}…"
+
+
 def _print_trace(result: RunResult) -> None:
     total = sum(span.duration_ms for span in result.trace)
     table = Table("Step", "ms", "Details", title=f"Trace ({total:.1f} ms)")
     for span in result.trace:
-        details = ", ".join(f"{k}={v}" for k, v in span.attributes.items())
+        details = ", ".join(f"{k}={_short(v)}" for k, v in span.attributes.items())
         table.add_row(span.name, f"{span.duration_ms:.1f}", escape(details))
     console.print(table)

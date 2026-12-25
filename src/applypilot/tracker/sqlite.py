@@ -14,11 +14,13 @@ from applypilot.schemas import (
     ApplicationRecord,
     ApplicationStatus,
     SaveReceipt,
+    Stage,
+    StageChange,
 )
 
 logger = logging.getLogger(__name__)
 
-SCHEMA = """
+APPLICATIONS = """
 CREATE TABLE IF NOT EXISTS applications (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
     created_at     TEXT NOT NULL,
@@ -27,6 +29,16 @@ CREATE TABLE IF NOT EXISTS applications (
     payload        TEXT NOT NULL
 )
 """
+# A table of its own, so a database from before stages existed needs no change: an
+# application without rows here is simply still "saved".
+STAGE_CHANGES = """
+CREATE TABLE IF NOT EXISTS stage_changes (
+    application_id INTEGER NOT NULL REFERENCES applications (id),
+    stage          TEXT NOT NULL,
+    at             TEXT NOT NULL
+)
+"""
+SELECT = "SELECT id, created_at, status, payload FROM applications"
 
 
 class SQLiteTracker:
@@ -37,7 +49,8 @@ class SQLiteTracker:
         except OSError as exc:
             raise TrackerError(f"The tracker's folder can't be created: {exc}") from exc
         with self._connect() as conn:
-            conn.execute(SCHEMA)
+            conn.execute(APPLICATIONS)
+            conn.execute(STAGE_CHANGES)
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -85,31 +98,58 @@ class SQLiteTracker:
 
     def recent(self, limit: int = 50) -> list[ApplicationRecord]:
         with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT id, created_at, status, payload FROM applications ORDER BY id DESC LIMIT ?",
-                (limit,),
-            ).fetchall()
-        return [_to_record(*row) for row in rows]
+            rows = conn.execute(f"{SELECT} ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+            return [_to_record(conn, *row) for row in rows]
 
     def get(self, application_id: int) -> ApplicationRecord | None:
         with self._connect() as conn:
-            row = conn.execute(
-                "SELECT id, created_at, status, payload FROM applications WHERE id = ?",
-                (application_id,),
-            ).fetchone()
-        return _to_record(*row) if row else None
+            row = conn.execute(f"{SELECT} WHERE id = ?", (application_id,)).fetchone()
+            return _to_record(conn, *row) if row else None
 
     def latest_for(self, posting_source: str) -> ApplicationRecord | None:
         with self._connect() as conn:
             row = conn.execute(
-                "SELECT id, created_at, status, payload FROM applications "
-                "WHERE posting_source = ? ORDER BY id DESC LIMIT 1",
-                (posting_source,),
+                f"{SELECT} WHERE posting_source = ? ORDER BY id DESC LIMIT 1", (posting_source,)
             ).fetchone()
-        return _to_record(*row) if row else None
+            return _to_record(conn, *row) if row else None
+
+    def set_stage(self, application_id: int, stage: Stage) -> ApplicationRecord | None:
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")  # look and write as one step, like save()
+            row = conn.execute(f"{SELECT} WHERE id = ?", (application_id,)).fetchone()
+            if row is None:
+                return None
+            if _to_record(conn, *row).stage != stage:
+                conn.execute(
+                    "INSERT INTO stage_changes (application_id, stage, at) VALUES (?, ?, ?)",
+                    (application_id, stage, datetime.now(UTC).isoformat()),
+                )
+            return _to_record(conn, *row)
+
+    def delete(self, application_id: int) -> bool:
+        with self._connect() as conn:
+            conn.execute("DELETE FROM stage_changes WHERE application_id = ?", (application_id,))
+            deleted = conn.execute("DELETE FROM applications WHERE id = ?", (application_id,))
+            return deleted.rowcount > 0
 
 
-def _to_record(row_id: int, created_at: str, status: str, payload: str) -> ApplicationRecord:
+def _to_record(
+    conn: sqlite3.Connection, row_id: int, created_at: str, status: str, payload: str
+) -> ApplicationRecord:
+    changes = conn.execute(
+        "SELECT stage, at FROM stage_changes WHERE application_id = ? ORDER BY rowid", (row_id,)
+    ).fetchall()
+    history = [
+        StageChange.model_validate({"stage": stage, "at": at})
+        for stage, at in [("saved", created_at), *changes]
+    ]
     return ApplicationRecord.model_validate(
-        {**json.loads(payload), "id": row_id, "created_at": created_at, "status": status}
+        {
+            **json.loads(payload),
+            "id": row_id,
+            "created_at": created_at,
+            "status": status,
+            "stage": history[-1].stage,
+            "history": history,
+        }
     )

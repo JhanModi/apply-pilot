@@ -5,7 +5,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-import applypilot.api.main as api
+import applypilot.api.state as state
 from applypilot.api.main import create_app
 from applypilot.config import Settings
 from applypilot.errors import (
@@ -32,11 +32,11 @@ def test_health(client: TestClient) -> None:
 
 
 def test_analyze_saves_nothing_until_the_user_approves(client: TestClient, posting: str) -> None:
-    analyzed = client.post("/analyze", json={"source": posting})
+    analyzed = client.post("/api/analyze", json={"source": posting})
     assert analyzed.status_code == 200
     body = analyzed.json()
     assert body["status"] == "pending_review"
-    assert client.get("/applications").json() == []
+    assert client.get("/api/applications").json() == []
 
     approved = {
         "posting_source": body["posting_source"],
@@ -44,43 +44,43 @@ def test_analyze_saves_nothing_until_the_user_approves(client: TestClient, posti
         "gaps": ["Kubernetes"],
         "draft": body["draft"],
     }
-    saved = client.post("/applications", json=approved)
+    saved = client.post("/api/applications", json=approved)
     assert saved.status_code == 201
-    assert [a["id"] for a in client.get("/applications").json()] == [saved.json()["id"]]
+    assert [a["id"] for a in client.get("/api/applications").json()] == [saved.json()["id"]]
 
 
 def test_analyze_refuses_files_outside_the_data_folder(client: TestClient) -> None:
-    assert client.post("/analyze", json={"source": "pyproject.toml"}).status_code == 403
+    assert client.post("/api/analyze", json={"source": "pyproject.toml"}).status_code == 403
 
 
 def test_sending_the_same_save_again_is_safe(client: TestClient) -> None:
     body = {"posting_source": "job.txt", "skills": ["SQL"], "gaps": [], "draft": {}}
-    first, again = (client.post("/applications", json=body) for _ in range(2))
+    first, again = (client.post("/api/applications", json=body) for _ in range(2))
     assert (first.status_code, again.status_code) == (201, 200)
     assert first.json() == again.json()
-    assert len(client.get("/applications").json()) == 1
+    assert len(client.get("/api/applications").json()) == 1
 
 
 def test_starts_without_the_models_and_recovers(
     settings: Settings, posting: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    build, model_is_off = api.build_components, True
+    build, model_is_off = state.build_components, True
 
     def build_if_on(settings: Settings) -> Any:
         if model_is_off:
             raise LLMUnavailableError("Can't reach the model server.")
         return build(settings)
 
-    monkeypatch.setattr(api, "build_components", build_if_on)
+    monkeypatch.setattr(state, "build_components", build_if_on)
     with TestClient(create_app(settings)) as client:
         assert client.get("/health").status_code == 200
-        assert client.get("/applications").json() == []
-        failed = client.post("/analyze", json={"source": posting})
+        assert client.get("/api/applications").json() == []
+        failed = client.post("/api/analyze", json={"source": posting})
         assert failed.status_code == 503
         assert failed.json() == {"detail": "Can't reach the model server."}
 
         model_is_off = False
-        assert client.post("/analyze", json={"source": posting}).status_code == 200
+        assert client.post("/api/analyze", json={"source": posting}).status_code == 200
 
 
 @pytest.mark.parametrize(
@@ -101,8 +101,8 @@ def test_each_failure_has_its_status(
         def run(self, source: str, approver: object = None) -> None:
             raise error("What went wrong.")
 
-    client.app.dependency_overrides[api.get_orchestrator] = Failing  # type: ignore[attr-defined]
-    response = client.post("/analyze", json={"source": "x"})
+    client.app.dependency_overrides[state.get_orchestrator] = Failing  # type: ignore[attr-defined]
+    response = client.post("/api/analyze", json={"source": "x"})
     assert (response.status_code, response.json()) == (status, {"detail": "What went wrong."})
 
 
@@ -114,8 +114,8 @@ def test_an_unreadable_resume_is_explained_and_can_be_fixed_while_running(
     with TestClient(
         create_app(settings.model_copy(update={"profile_dir": tmp_path}))
     ) as test_client:
-        refused = test_client.post("/analyze", json={"source": posting})
+        refused = test_client.post("/api/analyze", json={"source": posting})
         assert refused.status_code == 503
         assert "resume.doc is in a format that can't be read" in refused.json()["detail"]
         resume.rename(tmp_path / "resume.txt")
-        assert test_client.post("/analyze", json={"source": posting}).status_code == 200
+        assert test_client.post("/api/analyze", json={"source": posting}).status_code == 200
