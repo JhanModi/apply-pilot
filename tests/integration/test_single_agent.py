@@ -90,7 +90,20 @@ def test_coverage_check_sends_the_agent_back_once(settings: Settings, posting: s
     assert "Python and SQL" not in feedback
 
 
+def test_the_token_limit_stops_the_agent_with_a_warning(settings: Settings, posting: str) -> None:
+    limited = settings.with_components(max_tokens=150)
+    result = run(limited, posting, FakeLLM([[check("Python")]], tokens=100), approve=True)
+    assert result.stop_reason == "token_limit"
+    assert result.report.covered_skills() == ["Python"]  # what it had found is still there
+    assert "reached the token limit" in result.warnings[0]
+    assert result.application_id is None
+
+
 def test_nothing_is_saved_without_a_draft_or_a_yes(settings: Settings, posting: str) -> None:
+    nothing = run(settings, posting, FakeLLM(["Hello!"]), approve=True)
+    [warning] = nothing.warnings  # the agent gave up; that says nothing about the posting
+    assert "stopped using its tools" in warning
+
     no_draft = run(settings, posting, FakeLLM([[check("Python")]]), approve=True)
     assert (no_draft.stop_reason, no_draft.status) == ("max_steps", "rejected")
     assert no_draft.application_id is None

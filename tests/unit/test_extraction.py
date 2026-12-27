@@ -1,6 +1,13 @@
 import json
 
-from applypilot.extraction.extractors import KeywordExtractor, LLMExtractor
+import pytest
+
+from applypilot.errors import ContextLengthError
+from applypilot.extraction.extractors import (
+    KeywordExtractor,
+    LLMExtractor,
+    PieceExtractor,
+)
 from applypilot.llm.fake import FakeLLM
 from applypilot.schemas import Document
 
@@ -60,3 +67,77 @@ def test_llm_extractor_retries_once_on_broken_json() -> None:
     assert [r.skill for r in LLMExtractor(llm).extract(POSTING)] == ["Java"]
     assert len(llm.calls) == 2
     assert "invalid" in llm.calls[1][-1].content
+
+
+TOO_LONG = ContextLengthError("too long")
+
+
+def test_llm_extractor_reads_a_long_page_in_halves() -> None:
+    llm = FakeLLM(
+        [
+            TOO_LONG,  # the whole page
+            TOO_LONG,  # the first half, so that is halved again
+            llm_reply(("Java", "Java")),
+            llm_reply(("SQL", "SQL"), ("java", "Java")),
+            llm_reply(("Git", "Git")),
+        ]
+    )
+    page = Document(source="t", text="- Java\n- SQL and Java\n- Docker\n- Git")
+    found = LLMExtractor(llm).extract(page)
+
+    assert [(r.skill, r.quote) for r in found] == [
+        ("Java", "- Java"),
+        ("SQL", "- SQL and Java"),
+        ("Git", "- Git"),
+    ]
+    asked = [call[1].content.removeprefix("<posting>\n") for call in llm.calls]
+    assert [a.removesuffix("\n</posting>") for a in asked] == [
+        page.text,
+        "- Java\n- SQL and Java",
+        "- Java",
+        "- SQL and Java",
+        "- Docker\n- Git",
+    ]
+
+
+def test_llm_extractor_stops_halving_at_one_line() -> None:
+    with pytest.raises(ContextLengthError):
+        LLMExtractor(FakeLLM([TOO_LONG])).extract(Document(source="t", text="a\nb"))
+
+
+def sorted_reply(*items: tuple[str, str]) -> str:
+    return json.dumps({"skills": [{"skill": s, "quote": s, "kind": kind} for s, kind in items]})
+
+
+def test_piece_extractor_reads_every_part_and_keeps_only_skills() -> None:
+    llm = FakeLLM(
+        [
+            sorted_reply(("Java", "technology"), ("pride", "other")),
+            sorted_reply(),  # a part about the company
+            sorted_reply(("java", "technology"), ("teamwork", "soft skill")),
+        ]
+    )
+    lines = ["- Java, and pride in it", "- About our office", "- More Java and teamwork"]
+    posting = Document(source="t", text="\n".join(lines))
+    found = PieceExtractor(llm, piece_chars=25).extract(posting)
+
+    assert [(r.skill, r.quote) for r in found] == [("Java", lines[0]), ("teamwork", lines[2])]
+    asked = "".join(call[1].content for call in llm.calls)
+    assert len(llm.calls) == 3
+    assert all(asked.count(line) == 1 for line in lines)
+
+
+def test_piece_extractor_asks_once_about_a_short_posting() -> None:
+    llm = FakeLLM([sorted_reply(("Java", "technology"))])
+    posting = Document(source="t", text="- Java\n" * 3)
+    assert [r.skill for r in PieceExtractor(llm, piece_chars=18).extract(posting)] == ["Java"]
+    assert len(llm.calls) == 1
+
+
+def test_a_certification_is_kept_so_you_see_that_you_lack_it() -> None:
+    llm = FakeLLM(
+        [sorted_reply(("Python", "technology"), ("AWS Certified Developer", "certification"))]
+    )
+    posting = Document(source="x", text="Python. Must hold an AWS Certified Developer badge.")
+    skills = [r.skill for r in PieceExtractor(llm).extract(posting)]
+    assert skills == ["Python", "AWS Certified Developer"]

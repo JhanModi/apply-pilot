@@ -6,6 +6,7 @@ import zlib
 import httpx
 
 from applypilot.config import EmbeddingSettings
+from applypilot.llm.http import ModelServer
 from applypilot.observability.tracing import add_to_current_span
 from applypilot.textutils import tokenize
 
@@ -48,25 +49,20 @@ class OpenAICompatEmbedder:
         batch_size: int = 64,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
-        headers = {}
-        if settings.api_key is not None:
-            headers["Authorization"] = f"Bearer {settings.api_key.get_secret_value()}"
-        self._http = httpx.Client(
-            base_url=settings.base_url,
-            headers=headers,
-            timeout=settings.timeout_s,
-            transport=transport,
+        self._server = ModelServer(
+            settings.base_url, settings.model, settings.api_key, settings.timeout_s, transport
         )
-        self.model = settings.model
         self.batch_size = batch_size
 
     def embed(self, texts: list[str]) -> list[list[float]]:
         vectors: list[list[float]] = []
         for i in range(0, len(texts), self.batch_size):
             batch = texts[i : i + self.batch_size]
-            response = self._http.post("embeddings", json={"model": self.model, "input": batch})
-            response.raise_for_status()
-            data = sorted(response.json()["data"], key=lambda item: item["index"])
-            vectors.extend(_unit(item["embedding"]) for item in data)
+            reply = self._server.post("embeddings", {"input": batch})
+            try:
+                data = sorted(reply["data"], key=lambda item: item["index"])
+                vectors.extend(_unit(item["embedding"]) for item in data)
+            except (LookupError, TypeError) as exc:
+                raise self._server.unexpected_reply() from exc
             add_to_current_span(embed_calls=1)
         return vectors

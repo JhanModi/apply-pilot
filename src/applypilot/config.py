@@ -28,6 +28,9 @@ class LLMSettings(BaseModel):
     # but ~100x more output tokens on easy ones. "none" turns it off. Set it to null for
     # providers or models that reject the field. Thinking on vs. off is a good experiment.
     reasoning_effort: Literal["none", "low", "medium", "high"] | None = "none"
+    # Cuts off a model that keeps repeating itself. Thinking counts too: raise it (or set it
+    # to null) when you turn thinking on.
+    max_reply_tokens: int | None = 2_000
 
 
 class EmbeddingSettings(BaseModel):
@@ -47,7 +50,7 @@ class EmbeddingSettings(BaseModel):
 class ComponentSettings(BaseModel):
     """Which implementation runs at each stage. Options live in ``applypilot.components``.
 
-    The defaults are the best setup measured so far (``inject-1-llm-guard.toml``). Every
+    The defaults are the best setup measured so far (``match-5-hybrid.toml``). Every
     earlier row of the results table has its own file in ``configs/experiments/``. The
     skeleton needs no model, so tests and CI use it.
     """
@@ -55,10 +58,11 @@ class ComponentSettings(BaseModel):
     fetcher: str = "web"
     parser: str = "html"
     guard: str = "llm"
-    extractor: str = "llm"
+    extractor: str = "llm_pieces"
     chunker: str = "fixed"
     embedder: str = "openai_compat"
     store: str = "memory"
+    retriever: str = "hybrid"
     matcher: str = "llm_judge_cited"
     writer: str = "llm_short_ids"
     orchestrator: str = "pipeline"
@@ -67,6 +71,7 @@ class ComponentSettings(BaseModel):
     chunk_overlap: int = 20  # words shared by neighbouring chunks
     match_threshold: float = 0.63  # cosine similarity that counts (semantic matcher only)
     max_steps: int = 20  # model turns an agent may take (agent orchestrators only)
+    max_tokens: int = 100_000  # what one posting may cost, all model calls together
 
 
 class Settings(BaseSettings):
@@ -83,6 +88,14 @@ class Settings(BaseSettings):
     data_dir: Path = Path("data")  # the fetcher may only read files inside this folder
     profile_dir: Path = Path("data/profile")
     db_path: Path = Path("data/applypilot.db")
+    # The web app. Its choices (model, setup) are kept in web_settings_path, not in .env.
+    web_dir: Path = Path("web/out")  # what `npm run build` in web/ makes
+    web_settings_path: Path = Path("data/web_settings.json")
+    experiments_dir: Path = Path("configs/experiments")
+    scoreboard_path: Path = Path("evals/scoreboard.json")
+    # The names this server answers to. Without this check, a web page you visit could make its
+    # own name point to your computer and read your resume through your browser.
+    allowed_hosts: list[str] = ["localhost", "127.0.0.1"]
     llm: LLMSettings = Field(default_factory=LLMSettings)
     embedding: EmbeddingSettings = Field(default_factory=EmbeddingSettings)
     components: ComponentSettings = Field(default_factory=ComponentSettings)

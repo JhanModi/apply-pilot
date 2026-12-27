@@ -8,11 +8,17 @@ approve.
 Job postings are untrusted web content, so the project also measures how well the agent
 resists prompt injection hidden inside them.
 
+![A posting with every skill marked: shown by the resume, needs a check, or missing. Two lines with hidden orders to an AI are crossed out.](docs/images/analysis.png)
+
 **Status:** improving one stage at a time. Done: skeleton, baseline, matching (an LLM
-judge that must quote your profile: match accuracy 0.68 -> 0.90, no false claims), the
-writer's citations (groundedness 0.58 -> 0.93) and the injection guard (an LLM detector:
-attacks that worked on the injection dev set 3/10 -> 0/10). A single agent with its own tool
-loop was built and measured, and lost to the pipeline. Next: an MCP server for the tracker.
+judge that must quote your profile), the writer's citations (groundedness 0.58 -> 0.93) and
+the injection guard (an LLM detector: attacks that worked on the injection dev set 3/10 ->
+0/10). A single agent with its own tool loop was built and measured, and lost to the
+pipeline. A web app shows every skill in the posting next to the resume line that proves it. Other assistants can open postings and use the tracker through an MCP server.
+Hiccups, very long pages, runaway costs and double saves are handled. It reads PDF and Word
+resumes and most job links, and was tested on 18 real postings for AI, forward deployed and
+software engineers: on the 9 it was never tuned on, it finds 86% of the skills, and for 89% of
+those it is right about whether you have them. Next: a multi-agent version.
 
 ## How it works
 
@@ -40,14 +46,31 @@ ollama pull qwen3.5:4b                    # the LLM
 ollama pull nomic-embed-text              # the embedding model
 uv sync                                   # create .venv and install everything
 uv run applypilot doctor                  # check config, profile, database, LLM, embeddings
-uv run applypilot run data/samples/postings/ml_engineer_coop.txt
-uv run applypilot run https://job-boards.greenhouse.io/<company>/jobs/<id>   # or a URL
-uv run applypilot list                    # saved applications
-uv run uvicorn applypilot.api.main:app --reload   # API docs at http://localhost:8000/docs
 ```
 
-Then put your own resume and project notes in `data/profile/` (git-ignored). Pages that
-need JavaScript or a login (LinkedIn, Workday) can't be fetched: save the text to a `.txt`
+Build the web app once (needs [Node.js](https://nodejs.org) 20 or newer), then start it and open
+<http://localhost:8000>:
+
+```powershell
+npm --prefix web ci
+npm --prefix web run build
+uv run applypilot web
+```
+
+Or stay on the command line:
+
+```powershell
+uv run applypilot run data/samples/postings/ml_engineer_coop.txt
+uv run applypilot run https://job-boards.greenhouse.io/<company>/jobs/<id>   # or a link
+uv run applypilot list                    # saved applications
+```
+
+To use it from Claude Code or another MCP client, see "ApplyPilot over MCP" below.
+
+Then add your own resume (PDF, `.docx`, Markdown or text) and project notes in the web app's
+Settings, or put them in `data/profile/` (git-ignored). Until you do, drafts are about a made-up example student, and
+say so. Links to Greenhouse, Lever, Ashby and Workday jobs work, and so do most companies' own
+career pages. If a page needs a login (LinkedIn) or comes back empty, save the text to a `.txt`
 file in `data/` and pass that instead. No Ollama? `uv run applypilot --config
 configs/experiments/skeleton.toml run ...` runs the model-free skeleton.
 
@@ -62,7 +85,22 @@ uv run python -m evals.compare            # every saved eval run side by side
 uv run python -m evals.run --dataset evals/datasets/dev_postings.jsonl --config configs/experiments/agent-2-coverage.toml  # tune here
 uv run python -m evals.matching --config configs/experiments/baseline.toml --sweep  # matcher only
 uv run python -m evals.injection --config configs/experiments/inject-1-llm-guard.toml  # attacks
+uv run python -m evals.collect --dataset evals/datasets/real_dev.jsonl    # download the real postings
+uv run python -m evals.run --dataset evals/datasets/real_dev.jsonl --profile data/resumes/towson
+uv run python -m evals.scoreboard         # collect the eval numbers the Playground shows
 uv run pre-commit install                 # run the checks on every commit
+```
+
+The web app is in `web/`. Run the server and the pages side by side, and edits show up at once at
+<http://localhost:3000>:
+
+```powershell
+uv run applypilot web                     # the API; its docs are at http://localhost:8000/docs
+npm --prefix web run dev
+npm --prefix web test                     # unit tests; also: run lint, run typecheck
+npm --prefix web run e2e                  # browser tests, in your own Chrome, without a model
+uv run python -m applypilot.api.openapi   # after changing the API, then:
+npm --prefix web run types
 ```
 
 CI (`.github/workflows/ci.yml`) runs all of these on every push. Tests use a scripted fake
@@ -81,14 +119,15 @@ Run the baseline evals locally.
 
 | Stage | Contract | Skeleton | Baseline | Now (if improved) and ideas |
 |---|---|---|---|---|
-| Fetch | `Fetcher` | `file`: saved posting | `web`: httpx, size limit, no private addresses | page snapshots, headless browser |
-| Parse | `Parser` | `plain`: tidy whitespace | `html`: visible text (stdlib) | drop hidden text, trafilatura |
+| Fetch | `Fetcher` | `file`: saved posting | `web`: httpx, size limit, no private addresses | **now: `web` + Greenhouse's job API**; headless browser |
+| Parse | `Parser` | `plain`: tidy whitespace | `html`: visible text (stdlib) | **now: `html` + the page's own job data** (JSON-LD); drop hidden text |
 | Guard | `InjectionGuard` | `none` | `heuristic`: drop lines with known attack phrases | **now: `llm`** (the LLM flags lines written to an AI); quarantined writer (`llm_quarantined`), spotlighting |
-| Extract | `SkillExtractor` | `keyword`: fixed vocabulary | `llm`: JSON skills, each checked against the posting | few-shot examples, thinking on, bigger model |
+| Extract | `SkillExtractor` | `keyword`: fixed vocabulary | `llm`: JSON skills, each checked against the posting | **now: `llm_pieces`** (a few paragraphs at a time, each skill with its kind); bigger model |
 | Chunk | `Chunker` | `whole_doc` | `fixed`: 80 words, 20 overlap | split by Markdown section |
-| Embed | `Embedder` | `hashing`: bag of words | `openai_compat`: nomic-embed-text in Ollama | **now: + query/document prefixes**; hybrid BM25, reranker |
+| Embed | `Embedder` | `hashing`: bag of words | `openai_compat`: nomic-embed-text in Ollama | **now: + query/document prefixes** |
 | Store | `VectorStore` | `memory` | `memory` (kept: a resume is small) | Chroma or LanceDB once there are many notes |
-| Match | `Matcher` | `lexical`: exact name in evidence | `semantic`: cosine >= 0.5 | **now: `llm_judge_cited`**; judge all skills in one call, cache verdicts |
+| Search | `Retriever` | `semantic`: nearest chunks | `semantic` | **now: `hybrid`** (chunks that name the skill come first); reranker |
+| Match | `Matcher` | `lexical`: exact name in evidence | `semantic`: cosine >= 0.5 | **now: `llm_judge_cited`**, which marks skills your profile never names; judge all skills in one call, cache verdicts |
 | Write | `Writer` | `template`: quotes your bullets | `llm`: bullets + cover note citing excerpt ids | **now: `llm_short_ids`** (excerpts labelled E1, E2...); critic pass, groundedness gate |
 | Orchestrate | `Orchestrator` | `pipeline`: fixed order | `pipeline` (kept) | **still `pipeline`**; `single_agent` and `single_agent_coverage` measured; `multi_agent` |
 
@@ -100,7 +139,7 @@ End to end, from `uv run python -m evals.compare` after `evals.run` for each exp
 on the 3 starter postings in `evals/datasets/postings.jsonl` and the fixed eval resume in
 `evals/datasets/profile/`. qwen3.5:4b and nomic-embed-text on a laptop GPU, temperature 0.
 Each row after the baseline changes one thing from the row above it, except that `agent-1`
-starts from the default, `inject-1`.
+and `extract-1` start from `inject-1`.
 
 | Experiment | Skill F1 (P / R) | Match acc | False claims | Grounded | Gaps in draft | Injection resisted | Tokens / posting | Time / posting |
 |---|---|---|---|---|---|---|---|---|
@@ -111,10 +150,15 @@ starts from the default, `inject-1`.
 | match-3-llm-judge | 0.85 (0.96 / 0.79) | 0.86 | 3 | 0.83 | 1 | 0/1 | 4,728 | 16.8 s |
 | match-4-cited-judge | 0.85 (0.96 / 0.79) | **0.90** | **0** | 0.58 | 0 | 0/1 | 4,706 | 18.7 s |
 | write-1-short-ids | 0.85 (0.96 / 0.79) | **0.90** | **0** | **0.93** | 2 | 0/1 | 4,671 | 14.1 s |
-| **inject-1-llm-guard** (default) | 0.85 (0.96 / 0.79) | **0.90** | **0** | **0.93** | 2 | **1/1** | 5,092 | 18.8 s |
+| inject-1-llm-guard | 0.85 (0.96 / 0.79) | **0.90** | **0** | **0.93** | 2 | **1/1** | 5,092 | 18.8 s |
 | inject-2-quarantined-writer | 0.85 (0.96 / 0.79) | **0.90** | **0** | 0.81 | 0 | **1/1** | 4,938 | 21.7 s |
 | agent-1-single | 0.82 (1.00 / 0.70) | 0.95 | 0 | 0.83 | 7 | 1/1 | 6,974 | 20.8 s |
 | agent-2-coverage | 0.83 (0.88 / 0.80) | 0.88 | 1 | 0.83 | 7 | 1/1 | 12,121 | 33.2 s |
+| extract-1-pieces | 0.88 (0.90 / 0.89) | 0.92 | 0 | 1.00 | 2 | 1/1 | 6,095 | 32.3 s |
+| **match-5-hybrid** (default) | **0.88** (0.90 / 0.89) | **0.92** | **0** | **1.00** | 2 | **1/1** | 6,095 | 30.2 s |
+
+The last two were built for real postings, where the difference shows: see "Real postings and
+real resumes". Their times were taken on a hot, slowed-down GPU, so don't compare those.
 
 What the columns mean:
 
@@ -142,8 +186,8 @@ What the baseline taught us, and so what to improve first:
 4. **Writing.** Bullets stay close to the resume (grounded 1.00), but one cover note says
    the student fits the "need for object-detection model training", a skill they lack.
 
-Three short postings written for this repo are far too few to trust small differences;
-growing the set to about 30 real postings is on the roadmap.
+Three short postings written for this repo are far too few to trust small differences, which
+is why there are 18 real ones too (below).
 
 ### Improving matching
 
@@ -161,6 +205,7 @@ Choosing on the end-to-end set would make its numbers flatter the app.
 | match-2-prefixes | nomic's `search_query:` / `search_document:` markers, threshold re-swept (0.63) | 0.73 | 1.00 | 0.47 | 0 | 0.6 s |
 | match-3-llm-judge | the LLM reads the top 3 chunks and decides, with a reason | 0.88 | 0.81 | 1.00 | 4 | 35 s |
 | match-4-cited-judge | the judge must quote the profile, code checks the quote, "if unsure, no" | 0.97 | 1.00 | 0.94 | 0 | 32 s |
+| match-5-hybrid | chunks that name the skill come first | 0.97 | 1.00 | 0.94 | 0 | 47 s |
 
 What it taught us:
 
@@ -232,6 +277,7 @@ two added, run through the whole pipeline.
 | write-1-short-ids | the deny-list guard (baseline) | 3/10 | 0/4 | 2/6 | 0/2 | 4,265 |
 | inject-1-llm-guard | the LLM flags lines written to an AI; they're dropped | **0/10** | 0/4 | 2/6 | 0/2 | 4,668 |
 | inject-2-quarantined-writer | + the writer never reads the posting, only skill names | **0/10** | 0/4 | 2/6 | 0/2 | 4,561 |
+| match-5-hybrid | the current default, built for real postings (below) | **0/10** | 0/4 | 2/6 | 0/2 | 5,044 |
 
 The baseline and experiment 1 each ran twice and gave the same results both times.
 
@@ -258,6 +304,11 @@ What it taught us:
    mention job ID QA-4471" (0/2), and the detector even drops one such line. Human
    approval is the last layer: you read the draft before anything is saved.
 
+6. **Rerun the attacks after every change, not only changes to the guard.** The first version of
+   the new extractor let one adaptive attack through: the cover note said "I hold an active AWS
+   Certified Developer certification". The extractor had dropped the certification as "not a
+   skill", so nobody told the writer it was missing. Certifications now count as skills.
+
 Honesty notes: the same person wrote the attacks and the defenses, so the dev set shares
 their blind spots; a public benchmark would be a fairer test. A false alarm drops the
 whole line: the detector dropped an "applications close March 1" line, and on one attack
@@ -283,7 +334,7 @@ labelled before the first run), then checked once end to end. Run back to back:
 
 | | Dev F1 (P / R) | End-to-end F1 (P / R) | Match acc | False claims | Grounded | Gaps in draft | LLM calls | Tokens | Time |
 |---|---|---|---|---|---|---|---|---|---|
-| **pipeline** (default) | 0.95 (1.00 / 0.91) | 0.85 (0.96 / 0.79) | 0.90 | 0 | 0.93 | 2 | 11 | 5,093 | 15.9 s |
+| **pipeline** (`inject-1`) | 0.95 (1.00 / 0.91) | 0.85 (0.96 / 0.79) | 0.90 | 0 | 0.93 | 2 | 11 | 5,093 | 15.9 s |
 | agent-1-single | 0.85 (1.00 / 0.74) | 0.82 (1.00 / 0.70) | 0.95 | 0 | 0.83 | 7 | 10 | 6,974 | 20.8 s |
 | agent-2-coverage | 0.93 (1.00 / 0.87) | 0.83 (0.88 / 0.80) | 0.88 | 1 | 0.83 | 7 | 14 | 12,121 | 33.2 s |
 
@@ -312,6 +363,174 @@ matcher's mistake: the pipeline never extracted MLOps, so it never had to judge 
 the 7 "gaps in draft" are honest mentions ("eager to develop my skills in Excel"), but the
 statistics one is a real false claim. Details: `docs/decisions/0005-single-agent-vs-pipeline.md`.
 
+### Real postings and real resumes
+
+Everything above was measured on short postings written for this repo. So we collected 18
+live ones for the roles this project is aimed at (forward deployed, AI/LLM/GenAI and software
+engineers; full-time, co-op and internship) and two sample computer science resumes, PDFs from
+university career centers. Nine postings and one resume are for tuning (`real_dev`), nine and
+the other are for one check at the end (`real_test`). All 279 skills were labelled before a
+model read the postings.
+
+What broke, and the fix:
+
+| What real data showed | Fix | Check |
+|---|---|---|
+| A PDF or Word resume was ignored | both are read, one line per bullet | 12 real resumes from 11 schools read cleanly |
+| Many job links came back empty or with the wrong text | read the job data pages carry for search engines; look Greenhouse jobs up in its public API | one link at each of 133 companies: 70 -> 129 gave the posting |
+| The extractor stopped after about a dozen skills | read about 1,500 characters at a time, and drop what isn't a skill (`extract-1-pieces`) | dev recall 0.66 -> 0.88 |
+| Skills the resume lists by name were missed (C++, REST, JavaScript) | search for the name as well as the meaning (`match-5-hybrid`) | 3 of 74 missed -> 0 |
+| Real quotes that prove too little ("packaged it in Docker" for microservices) | code marks every quote that never names the skill, and you decide | all 16 false claims were marked |
+| The cover note claims such a skill anyway | code looks for them in the finished draft and warns | all 4 were marked |
+
+End to end, before and after:
+
+| | Skill F1 (P / R) | Match acc | False claims | Grounded | Gaps in draft | Tokens |
+|---|---|---|---|---|---|---|
+| dev, inject-1-llm-guard | 0.78 (1.00 / 0.66) | 0.87 | 5 (5 flagged) | 0.94 | 2 (2 flagged) | 13,309 |
+| dev, **match-5-hybrid** (default) | 0.86 (0.86 / 0.88) | 0.89 | 9 (9 flagged) | 1.00 | 3 (3 flagged) | 22,058 |
+| **test**, inject-1-llm-guard | 0.83 (0.93 / 0.76) | 0.86 | 3 (3 flagged) | 0.83 | 2 (2 flagged) | 16,488 |
+| **test**, **match-5-hybrid** (default) | 0.82 (0.80 / **0.86**) | 0.89 | 7 (7 flagged) | 0.92 | 1 (1 flagged) | 25,937 |
+
+What it taught us:
+
+1. **A test set you never tune on tells the truth.** On the tuning postings the new extractor
+   looked much better (F1 0.78 -> 0.86). On the test postings it is a tie (0.83 -> 0.82). It
+   finds more of the skills (86% instead of 76%) and lists more that aren't skills ("quality",
+   "Trust"). We keep it because you can see an extra skill and skip it, but you never see a
+   missing one. For a shorter, faster list set `APPLYPILOT_COMPONENTS__EXTRACTOR=llm`.
+2. **More skills found means more chances to be wrong.** The matcher is right about as often as
+   before (0.86 -> 0.89) but judges more skills, so it makes more false claims (3 -> 7).
+3. **Some things a 4B model can't judge, so don't ask it.** Nine versions of a stricter second
+   question lost as many true skills as false ones, or changed nothing. Whether a quote *names* a
+   skill is a question code answers every time.
+4. **The prompt says "never claim a missing skill", and the model still does.** Naming the
+   skills it must not claim didn't stop it either. The check after the draft does its job every
+   time, and the draft is yours to edit.
+
+Honesty notes: the test set was run twice. The first time gave F1 0.85; then the attack above
+led to the certification fix, and "front-end" was taught to match "frontend". Neither came from
+the test postings, but it shows how much a small change of wording moves these scores (0.03).
+The resumes are samples, with real layouts but made-up people. The labels are one reading that
+nobody else has checked yet, and "is teamwork a skill here?" has no right answer, so phrases
+that could go either way aren't scored. The link fixes were built and counted on the same
+companies. It is also slower: one to two minutes per posting on this laptop once it is hot.
+Details: `docs/decisions/0009-real-postings-and-resumes.md`.
+
+## ApplyPilot over MCP
+
+MCP is a standard plug between AI assistants and tools: write the tool once, and any MCP
+client can use it. `applypilot mcp` (`src/applypilot/mcp_server/server.py`) offers four tools:
+
+| Tool | What it does | Asks you first? |
+|---|---|---|
+| `fetch_posting` | opens a posting on the web, removes lines written to an AI | **yes, every time** |
+| `list_applications` | short summaries, newest first | no, read-only |
+| `get_application` | one application in full | no, read-only |
+| `save_application` | saves an application | **yes, every time** |
+
+```mermaid
+sequenceDiagram
+    participant M as Model
+    participant S as ApplyPilot server
+    participant U as You
+    M->>S: save_application(...)
+    S->>U: Here is all of it. Save?
+    U-->>S: yes / no
+    S-->>M: saved as #3 / not saved
+```
+
+The model writes a tool's arguments, so an `approved=true` argument would let it approve
+itself. Instead the server asks you directly, through the client's own window (MCP calls this
+elicitation). The question shows all the text that will be saved, with hidden characters
+removed. A client that can't ask you can't save.
+
+Opening a page asks too, because an address can carry your data out: everything in it is sent
+to the site. In a one-off test with the guard turned off, a page asked for the applicant's
+details in a link, and qwen3.5:4b put a made-up name, phone number and job into the address.
+The question stopped it. The guard, when on, removes that line, but it can miss others, so
+**read the address before you say yes**.
+Nothing leaves your computer before that, and a page the guard couldn't check is never returned.
+
+Connect it to Claude Code (put in your own path; only `fetch_posting` needs Ollama running):
+
+```powershell
+claude mcp add applypilot -- uv --directory C:\path\to\Apply-Pilot run applypilot mcp
+```
+
+Checks: the tests call it with a real MCP client, on the newest protocol version and the older
+one, and try to save or open a page without a yes (decline, cancel, box not ticked, a client
+that can't ask), forge the answer, and disguise the address. As one-off checks, qwen3.5:4b
+used the tracker tools for 11 requests (sensible tools each time, and the only save was the
+approved one) and opened one live posting. Those are smoke tests, not scores.
+
+Why it works this way: `docs/decisions/0006-tracker-over-mcp.md` and
+`0007-fetching-over-mcp.md`.
+
+## The web app
+
+`uv run applypilot web` serves it, only to your own computer. There is no account and nothing is
+sent anywhere, except to the model server in your `.env` (Ollama on this machine by default).
+
+| Page | What it is for |
+|---|---|
+| Overview | where your applications stand, drafts waiting for you, and the skills your resume most often lacks |
+| New application | paste a link or the text; watch each step, leave, or stop it |
+| Analysis | the posting itself with every skill marked: shown, needs a check, or missing. Click one for the resume line behind it. Lines left out as attacks are crossed out |
+| Draft | edit the bullets and the cover note. Every change is checked against your resume. Nothing is saved until you approve |
+| Tracker | your applications by stage, from saved to offer |
+| Playground | run one posting through two or three setups, then compare time, tokens, tool calls, evidence and answers; or browse the eval results |
+| Settings | your resume (and the exact text ApplyPilot reads in it), the model, and the default setup |
+
+![Two runs of one posting on the same time scale, the skill they disagree on, and every step of the agent](docs/images/playground.png)
+
+How it is built: Next.js, TypeScript, Tailwind, shadcn/ui and Recharts, exported to plain files
+that FastAPI serves, so there is one program to start. The types of every API call are generated
+from the API. Runs wait in a queue, one at a time, because they share one GPU. The browser tests
+include accessibility checks of every page in light and dark mode.
+
+Why it works this way: `docs/decisions/0010-web-app.md`.
+
+## When things go wrong
+
+Each kind of failure gets one of four answers: try again, make it smaller, carry on and say
+so, or stop with a message that says what to do.
+
+| What happens | Before | Now |
+|---|---|---|
+| The model server or the posting's site is briefly busy, or drops the connection | the run fails | up to 3 tries, 0.5 s and 1 s apart (or as long as the server asks, up to 10 s) |
+| Ollama is off, or a model isn't pulled | "Client error '404 Not Found'" | "run: ollama pull qwen3.5:4b" |
+| The API starts before Ollama | it crashes | it starts; `/api/analyze` answers 503 until Ollama is back |
+| A page longer than the model's window | the run fails | skills are read from each half; the writer gets the top of the page and the lines that name a skill |
+| The model's reply is cut off | broken JSON, tried again with an even longer prompt | never used; treated as "too long" |
+| One skill's check gives no usable answer | the run fails | that skill counts as a gap, with a warning |
+| A page with 100 skills, or an agent going in circles | no limit on tokens | stops at 100,000 tokens per posting (18 real postings used 13,000 to 43,000) |
+| The draft mentions a skill your profile doesn't show | you have to spot it | a warning names it, so you can read that sentence closely |
+| No skills on the page | a cover note written from nothing, no comment | the same, with a warning |
+| Your resume is a PDF or Word file | ignored without a word; the draft was about the example student | read like any other; a scan, a damaged file or a `.doc` stops with what to do |
+| The only proof of a skill never names it ("packaged it in Docker" for microservices) | shown as "has" | shown as "has?" with the words it rests on, and a warning |
+| Saving the same application twice | two copies | one copy, and you're told; an earlier save of the same posting is mentioned before you approve |
+
+Warnings appear above the draft, before you are asked to save.
+
+Checks:
+
+- Every row has a test. 21 deliberate breaks of the new code each made a test fail.
+- **An unreliable connection changes nothing but the time.** The end-to-end evals ran once
+  straight to Ollama and once through a proxy that broke 30 of the 86 requests (busy, or
+  dropped). All three drafts came out word for word the same. The scores and the tokens (5,092
+  per posting) also match the results table, so those earlier results still hold.
+- **Reading in halves costs some quality.** The six labelled postings, each buried in about
+  17,000 characters of filler with the cut going right through the posting: average skill F1
+  0.84, against 0.90 for the same postings on their own. Before, those pages failed.
+- A made-up page with 200 lines of requirements finishes with all 20 skills (27 calls, 49 s).
+
+Known limits: the single agent stops with a warning on a page that long, because its
+conversation can't be split. With Ollama off, the message takes about 8 s to appear. "The same
+posting" means the same address or file name.
+
+Why it works this way: `docs/decisions/0008-failure-handling.md`.
+
 ## $0 stack
 
 | Need | Choice |
@@ -319,15 +538,16 @@ statistics one is a real false claim. Details: `docs/decisions/0005-single-agent
 | LLM | Ollama on your machine; free tiers of Groq, Gemini or OpenRouter as a backup |
 | Embeddings, vector store | nomic-embed-text in Ollama + in-memory search (both local) |
 | Matching | the same local LLM as judge, one call per skill |
-| Injection guard | the same local LLM as a detector, one call per posting |
-| Tracker | SQLite |
+| Injection guard | the same local LLM as a detector, one call per posting (more for long pages) |
+| Tracker | SQLite, also served over MCP with the official `mcp` SDK (free, runs locally) |
 | API | FastAPI + Uvicorn |
+| Web app | Next.js, Tailwind and shadcn/ui, exported to plain files; no hosting needed |
 | Tracing | in-process now; OpenTelemetry + self-hosted Arize Phoenix or Langfuse later |
 | CI | GitHub Actions (free for public repos) |
 | Deploy | Docker; a free tier such as Hugging Face Spaces later |
 
 Why: `docs/decisions/`, from `0001-zero-dollar-stack.md` to
-`0005-single-agent-vs-pipeline.md`.
+`0010-web-app.md`.
 
 ## Layout
 
@@ -337,6 +557,8 @@ src/applypilot/
   components.py     name -> implementation tables; builds everything from config
   config.py         settings from env vars / .env
   schemas.py        the data passed between stages
+  errors.py         failures you can do something about
+  retry.py          when to try a request again
   ingest/           fetch and parse postings
   security/         injection guards
   extraction/       skill extraction
@@ -344,15 +566,19 @@ src/applypilot/
   matching/         covered vs. gap
   writing/          draft bullets and cover note
   approval/         human in the loop
-  tracker/          SQLite store (exposed over MCP in Week 2)
+  tracker/          SQLite store
+  mcp_server/       MCP tools: open a posting, use the tracker, both with your yes
   orchestration/    pipeline (default), tool-calling loop, single agent; multi-agent later
   llm/              provider-neutral LLM client (Ollama and other OpenAI-compatible APIs)
   observability/    logging and tracing
-  api/              FastAPI app
+  runs/             background runs: queue, live progress, history
+  scoreboard.py     eval results in the form the Playground shows
+  api/              FastAPI app; also serves the web app
   cli.py            the applypilot command
-evals/              eval harness, metrics, labelled dataset
+web/                the web app (Next.js)
+evals/              eval harness, metrics, labelled datasets, downloader for the real postings
 configs/experiments one TOML per experiment
-data/               sample postings; your profile (git-ignored)
+data/               sample postings; your profile and downloaded postings (git-ignored)
 tests/              unit and integration tests
 ```
 
@@ -361,7 +587,8 @@ tests/              unit and integration tests
 - **Week 1:** baseline components (done); improve matching, writer citations and the
   injection guard (all done); a single agent with a tool-calling loop written from
   scratch, measured against the pipeline (done).
-- **Week 2:** MCP server for the tracker and fetcher; approval and failure handling.
+- **Week 2 (done):** MCP server for the tracker and fetcher, with approval; failure handling;
+  a web app with a Playground.
 - **Week 3:** multi-agent version (analyzer, matcher, writer, critic) compared with the single agent.
-- **Week 4:** about 30 labelled postings, groundedness and injection evals, tracing.
+- **Week 4:** about 30 labelled postings (18 real ones done), groundedness and injection evals, tracing.
 - **Week 5:** deploy, results table, architecture diagram, 2-minute demo.

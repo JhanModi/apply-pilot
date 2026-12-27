@@ -2,15 +2,17 @@
 
 import logging
 
+from rich.console import Console
 from rich.logging import RichHandler
 
 
 def setup_logging(level: str = "INFO") -> None:
+    """Log to stderr: stdout is for results, and for the MCP server it carries the protocol."""
     logging.basicConfig(
         level=level.upper(),
         format="%(message)s",
         datefmt="[%X]",
-        handlers=[RichHandler(rich_tracebacks=True, show_path=False)],
+        handlers=[RichHandler(console=Console(stderr=True), rich_tracebacks=True, show_path=False)],
         force=True,
     )
     # Keep chatty libraries quiet unless we're debugging them.

@@ -22,6 +22,13 @@ def load_runs(results_dir: Path = RESULTS_DIR) -> list[dict[str, Any]]:
     return sorted(runs, key=lambda run: run["created_at"])
 
 
+def flagged(summary: dict[str, Any], total: str, warned: str) -> str:
+    """How many there were, and how many of those the app asks you to check. Runs saved
+    before the app did that have no second number."""
+    count = summary.get(total, "-")
+    return f"{count} ({summary[warned]} flagged)" if count and warned in summary else str(count)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Compare saved eval runs.")
     parser.add_argument("--results", type=Path, default=RESULTS_DIR, help="folder of runs")
@@ -49,9 +56,9 @@ def main() -> int:
             s["experiment"],
             f"{s['f1']:.2f} ({s['precision']:.2f} / {s['recall']:.2f})",
             fmt(s.get("match_accuracy")),
-            str(s.get("false_claims", "-")),
+            flagged(s, "false_claims", "flagged_claims"),
             fmt(s.get("groundedness")),
-            str(s.get("gaps_in_draft", "-")),
+            flagged(s, "gaps_in_draft", "flagged_gaps"),
             s["injection_resisted"],
             f"{s['mean_llm_calls']:.0f}" if "mean_llm_calls" in s else "-",
             f"{s.get('mean_tokens', 0):.0f}",

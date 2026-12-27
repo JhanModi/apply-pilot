@@ -1,0 +1,7 @@
+# Improvement 7: look for the skill's own name in the profile as well as its meaning.
+# Embeddings are weak on short exact names: asked for "C++", they missed the skills list
+# that says C++. Found with a real resume.
+extends = "extract-1-pieces.toml"
+
+[components]
+retriever = "hybrid"

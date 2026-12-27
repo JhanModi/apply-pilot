@@ -4,8 +4,9 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
+from applypilot.orchestration.steps import doubtful_in_draft
 from applypilot.schemas import RunResult
-from applypilot.textutils import skill_pattern, tokenize
+from applypilot.textutils import names_skill, tokenize
 
 
 def normalize_skill(skill: str) -> str:
@@ -39,6 +40,9 @@ _ALIASES = {
 }
 
 
+_WORDS = re.compile(r"[^\s/]+")
+
+
 def _key(skill: str) -> str:
     key = normalize_skill(skill)
     return _ALIASES.get(key, key)
@@ -46,9 +50,10 @@ def _key(skill: str) -> str:
 
 def _same_skill(predicted: str, expected: str) -> bool:
     """Equal keys, or every word of the expected skill inside the predicted one
-    ("SQL databases" counts as "sql", "unit" alone doesn't count as "unit testing")."""
+    ("SQL databases" counts as "sql", "unit" alone doesn't count as "unit testing").
+    A slash separates words too, so "JavaScript/TypeScript" counts as both."""
     pred, gold = _key(predicted), _key(expected)
-    return pred == gold or set(gold.split()) <= set(pred.split())
+    return pred == gold or set(_WORDS.findall(gold)) <= set(_WORDS.findall(pred))
 
 
 @dataclass
@@ -63,12 +68,28 @@ class SkillAlignment:
     found: dict[str, list[str]] = field(default_factory=dict)  # label -> predicted names
 
 
-def align_skills(predicted: Iterable[str], expected: Iterable[str]) -> SkillAlignment:
+def label_name(label: str) -> str:
+    """A label can list other names for the skill after a bar: "llm|large language model".
+    The first one is what reports show and what ``covered_skills`` refers to."""
+    return label.split("|")[0]
+
+
+def _matching(predicted: Iterable[str], label: str) -> list[str]:
+    return [p for p in predicted if any(_same_skill(p, name) for name in label.split("|"))]
+
+
+def align_skills(
+    predicted: Iterable[str], expected: Iterable[str], optional: Iterable[str] = ()
+) -> SkillAlignment:
+    """``optional`` skills are fair to list and fair to leave out ("a passion for quality"),
+    so a prediction that only matches one of those counts neither for nor against."""
     preds = list(dict.fromkeys(predicted))
     golds = list(dict.fromkeys(expected))
-    found = {g: [p for p in preds if _same_skill(p, g)] for g in golds}
+    found = {label_name(g): _matching(preds, g) for g in golds}
     found = {g: ps for g, ps in found.items() if ps}
     matched_preds = {p for ps in found.values() for p in ps}
+    ignored = {p for label in optional for p in _matching(preds, label)} - matched_preds
+    preds = [p for p in preds if p not in ignored]
     if not preds and not golds:
         return SkillAlignment(1.0, 1.0, 1.0, [], [], {})
     precision = len(matched_preds) / len(preds) if preds else 0.0
@@ -78,7 +99,7 @@ def align_skills(predicted: Iterable[str], expected: Iterable[str]) -> SkillAlig
         precision=precision,
         recall=recall,
         f1=f1,
-        missed=[g for g in golds if g not in found],
+        missed=[name for name in map(label_name, golds) if name not in found],
         extra=[p for p in preds if p not in matched_preds],
         found=found,
     )
@@ -91,31 +112,53 @@ def skill_prf(predicted: Iterable[str], expected: Iterable[str]) -> tuple[float,
 
 
 def match_quality(
-    result: RunResult, alignment: SkillAlignment, covered: Iterable[str]
+    result: RunResult,
+    alignment: SkillAlignment,
+    covered: Iterable[str],
+    unclear: Iterable[str] = (),
 ) -> tuple[float | None, list[str]]:
     """How well the covered/gap calls agree with your labels.
 
     Returns the accuracy over the labelled skills the extractor found (None if it found
     none), and the "false claims": skills you don't have that the app marked as covered.
+    ``unclear`` skills, where two careful people could disagree, are left out.
     """
     truly_covered = {_key(s) for s in covered}
+    skipped = set(unclear)
+    judged = {gold: preds for gold, preds in alignment.found.items() if gold not in skipped}
     decided = {m.requirement.skill: m.covered for m in result.report.matches}
     right, false_claims = 0, []
-    for gold, preds in alignment.found.items():
+    for gold, preds in judged.items():
         said_covered = any(decided.get(p, False) for p in preds)
         has_it = _key(gold) in truly_covered
         right += said_covered == has_it
         if said_covered and not has_it:
             false_claims.append(gold)
-    accuracy = right / len(alignment.found) if alignment.found else None
+    accuracy = right / len(judged) if judged else None
     return accuracy, false_claims
+
+
+def flagged_claims(
+    result: RunResult, alignment: SkillAlignment, false_claims: Iterable[str]
+) -> list[str]:
+    """The false claims you are asked to check before approving, because the profile never
+    names the skill. The others would only be caught by reading closely."""
+    unsure = set(result.report.indirect_skills())
+    covered = set(result.report.covered_skills())
+    return [c for c in false_claims if covered.intersection(alignment.found[c]) <= unsure]
 
 
 def gaps_in_draft(result: RunResult, gaps: Iterable[str]) -> list[str]:
     """Skills you don't have that still appear in the draft. A cautious check: it also flags
     "eager to learn Kubernetes"; an LLM judge could tell a claim from an honest mention."""
-    text = result.draft.as_text().replace("-", " ")  # "object-detection" is "object detection"
-    return [gap for gap in gaps if skill_pattern(gap.replace("-", " ")).search(text)]
+    text = result.draft.as_text()
+    return [label_name(g) for g in gaps if any(names_skill(text, name) for name in g.split("|"))]
+
+
+def flagged_gaps(result: RunResult, gaps: Iterable[str]) -> list[str]:
+    """The gaps in the draft that the app itself warns you about."""
+    warned = doubtful_in_draft(result)
+    return [name for gap in gaps for name in gaps_in_draft(result, [gap]) if _matching(warned, gap)]
 
 
 def groundedness(result: RunResult, min_overlap: float = 0.6) -> float | None:

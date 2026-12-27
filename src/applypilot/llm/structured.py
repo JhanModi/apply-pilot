@@ -6,11 +6,8 @@ a schema. Validating with pydantic and sending the error back is the standard fi
 
 from pydantic import BaseModel, ValidationError
 
+from applypilot.errors import LLMOutputError
 from applypilot.llm.base import ChatMessage, LLMClient
-
-
-class LLMOutputError(RuntimeError):
-    """The model's reply still didn't fit the schema after the retries."""
 
 
 def chat_json[M: BaseModel](
@@ -23,11 +20,13 @@ def chat_json[M: BaseModel](
         try:
             return model.model_validate_json(_strip_code_fence(reply.content))
         except ValidationError as exc:
+            error = exc.errors()[0]
             if attempt == retries:
                 raise LLMOutputError(
-                    f"{model.__name__}: no valid JSON after {retries + 1} tries: {exc}"
+                    f"The model gave no usable answer after {retries + 1} tries "
+                    f"({model.__name__.strip('_')}: {error['msg']}). Try again, or use another "
+                    "model."
                 ) from exc
-            error = exc.errors()[0]
             history += [
                 ChatMessage(role="assistant", content=reply.content),
                 ChatMessage(

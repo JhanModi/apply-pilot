@@ -1,9 +1,10 @@
+import tomllib
 from pathlib import Path
 
 import pytest
 
 from applypilot.components import build_components
-from applypilot.config import Settings, load_experiment
+from applypilot.config import ComponentSettings, Settings, load_experiment
 
 
 def test_with_components_swaps_one_stage(settings: Settings) -> None:
@@ -24,11 +25,19 @@ def test_experiment_file_is_applied(settings: Settings, tmp_path: Path) -> None:
 
 
 def test_defaults_are_the_best_experiment() -> None:
-    best = Path(__file__).parents[2] / "configs" / "experiments" / "inject-1-llm-guard.toml"
+    best = Path(__file__).parents[2] / "configs" / "experiments" / "match-5-hybrid.toml"
     defaults = Settings(_env_file=None)
     loaded = load_experiment(best, base=defaults)
     assert loaded.components == defaults.components
     assert loaded.embedding == defaults.embedding
+
+
+@pytest.mark.parametrize("name", ["skeleton", "baseline"])
+def test_a_new_default_never_changes_an_old_experiment(name: str) -> None:
+    file = Path(__file__).parents[2] / "configs" / "experiments" / f"{name}.toml"
+    named = tomllib.loads(file.read_text(encoding="utf-8"))["components"]
+    stages = {k for k, v in ComponentSettings().model_dump().items() if isinstance(v, str)}
+    assert stages <= named.keys()  # every later experiment extends one of these two
 
 
 def test_experiments_extend_each_other(settings: Settings, tmp_path: Path) -> None:

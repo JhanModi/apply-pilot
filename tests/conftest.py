@@ -20,6 +20,11 @@ def settings(tmp_path: Path) -> Settings:
         data_dir=FIXTURES,
         profile_dir=FIXTURES / "profile",
         db_path=tmp_path / "test.db",
+        web_dir=tmp_path / "no-web-build",
+        web_settings_path=tmp_path / "web_settings.json",
+        experiments_dir=ROOT / "configs" / "experiments",
+        scoreboard_path=ROOT / "evals" / "scoreboard.json",
+        allowed_hosts=["testserver"],
         llm=LLMSettings(provider="fake"),
     )
     return load_experiment(ROOT / "configs" / "experiments" / "skeleton.toml", base=base)
@@ -34,3 +39,11 @@ def components(settings: Settings) -> Components:
 def posting() -> str:
     """A saved posting inside the fixtures folder: asks for Python, SQL and Kubernetes."""
     return POSTING
+
+
+@pytest.fixture(autouse=True)
+def waits(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """The pauses between retries, in seconds: written down instead of waited for."""
+    pauses: list[float] = []
+    monkeypatch.setattr("applypilot.retry.sleep", pauses.append)
+    return pauses

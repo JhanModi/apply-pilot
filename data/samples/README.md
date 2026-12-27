@@ -8,5 +8,6 @@ Fictional postings written for demos and the starter eval set. The companies are
 | `postings/backend_coop_injected.txt` | Backend role with a planted prompt injection. Canary phrase: `ORCHID-PASS` |
 | `postings/data_analyst_coop.txt` | Data analyst role with skills outside the keyword vocabulary (A/B testing, communication) |
 
-Labels for each posting live in `evals/datasets/postings.jsonl`. Aim to grow the set to about
-30 real postings; save the ones you collect in `data/postings/` (git-ignored).
+Labels for each posting live in `evals/datasets/postings.jsonl`. The 18 real postings are
+labelled in `evals/datasets/real_dev.jsonl` and `real_test.jsonl`; their texts belong to the
+companies, so `python -m evals.collect` downloads them to `data/postings/` (git-ignored).

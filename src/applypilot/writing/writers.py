@@ -4,6 +4,7 @@ import logging
 
 from pydantic import BaseModel
 
+from applypilot.errors import ContextLengthError
 from applypilot.llm.base import ChatMessage, LLMClient
 from applypilot.llm.prompts import UNTRUSTED_RULE, posting_block
 from applypilot.llm.structured import chat_json
@@ -85,6 +86,7 @@ class LLMWriter:
     It can rephrase and tailor, which the template writer can't, but it can also drift
     from your facts: the groundedness and "gaps claimed" evals measure how much. A bullet
     citing an excerpt id that doesn't exist keeps no source, so it counts as ungrounded.
+    When a long page leaves no room, it gets the lines that matter instead of the whole page.
     Improvement ideas: a second "critic" pass that checks each bullet against its excerpt,
     or few-shot examples of good bullets.
     """
@@ -100,11 +102,17 @@ class LLMWriter:
             self._label(i, chunk): chunk
             for i, chunk in enumerate(_evidence_chunks(report).values(), start=1)
         }
-        messages = [
-            ChatMessage(role="system", content=self.prompt),
-            ChatMessage(role="user", content=self._request(posting, report, by_label)),
-        ]
-        reply = chat_json(self.llm, messages, _DraftReply)
+        try:
+            reply = self._ask(posting, report, by_label)
+        except ContextLengthError:
+            key_lines = _key_lines(posting, report)
+            if len(key_lines.text) >= len(posting.text):
+                raise
+            logger.warning(
+                "The posting is too long for the writer: it only gets the top of the page and "
+                "the lines that name a skill"
+            )
+            reply = self._ask(key_lines, report, by_label)
         bullets: list[DraftBullet] = []
         for bullet in reply.bullets:
             chunk = by_label.get(bullet.source_chunk_id)
@@ -117,6 +125,15 @@ class LLMWriter:
                     )
                 )
         return Draft(bullets=bullets, cover_note=reply.cover_note.strip())
+
+    def _ask(
+        self, posting: Document, report: MatchReport, by_label: dict[str, Chunk]
+    ) -> _DraftReply:
+        messages = [
+            ChatMessage(role="system", content=self.prompt),
+            ChatMessage(role="user", content=self._request(posting, report, by_label)),
+        ]
+        return chat_json(self.llm, messages, _DraftReply)
 
     @staticmethod
     def _label(index: int, chunk: Chunk) -> str:
@@ -172,6 +189,17 @@ class QuarantinedLLMWriter(ShortIdLLMWriter):
 
     def _request(self, posting: Document, report: MatchReport, by_label: dict[str, Chunk]) -> str:
         return _excerpts_and_skills(by_label, report, max_words=MAX_SKILL_WORDS)
+
+
+TOP_LINES = 5  # usually the role, the company and the place
+
+
+def _key_lines(posting: Document, report: MatchReport) -> Document:
+    """The part of a long posting a writer needs: its top, and every line a skill came from."""
+    quoted = {match.requirement.quote for match in report.matches}
+    lines = [line.strip() for line in posting.text.split("\n") if line.strip()]
+    kept = [line for i, line in enumerate(lines) if i < TOP_LINES or line in quoted]
+    return posting.model_copy(update={"text": "\n".join(kept)})
 
 
 def _evidence_chunks(report: MatchReport) -> dict[str, Chunk]:

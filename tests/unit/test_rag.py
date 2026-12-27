@@ -7,9 +7,10 @@ import pytest
 from applypilot.config import EmbeddingSettings
 from applypilot.rag.chunkers import FixedSizeChunker, WholeDocumentChunker
 from applypilot.rag.embedders import HashingEmbedder, OpenAICompatEmbedder
-from applypilot.rag.retriever import ProfileRetriever
+from applypilot.rag.retriever import HybridRetriever, ProfileRetriever
 from applypilot.rag.stores import InMemoryVectorStore
 from applypilot.schemas import Document
+from applypilot.textutils import names_skill
 
 
 def make_retriever() -> ProfileRetriever:
@@ -86,3 +87,53 @@ def test_retriever_adds_the_query_and_document_prefixes() -> None:
     retriever.index([Document(source="a.md", text="Python", trust="trusted")])
     retriever.search("SQL", k=1)
     assert seen == ["d: Python", "q: SQL"]
+
+
+class SameDirection:
+    """An embedder that ranks by the number in each text, whatever the question."""
+
+    def embed(self, texts: list[str]) -> list[list[float]]:
+        scores = [next((int(w) for w in t.split() if w.isdigit()), 100) / 100 for t in texts]
+        return [[s, math.sqrt(1 - s * s)] for s in scores]
+
+
+def test_hybrid_search_puts_the_exact_name_first_then_the_nearest_in_meaning() -> None:
+    texts = ["Robot arm 90", "Web shop 80", "Languages: C++, C 10", "Poster 20", "C++ club 30"]
+    documents = [Document(source=t, text=t, trust="trusted") for t in texts]
+    found = {}
+    for kind in (ProfileRetriever, HybridRetriever):
+        retriever = kind(WholeDocumentChunker(), SameDirection(), InMemoryVectorStore())
+        retriever.index(documents)
+        found[kind] = [hit.chunk.text for hit in retriever.search("C++", k=3)]
+    assert found[ProfileRetriever] == ["Robot arm 90", "Web shop 80", "C++ club 30"]
+    assert found[HybridRetriever] == ["C++ club 30", "Languages: C++, C 10", "Robot arm 90"]
+
+
+def test_hybrid_search_on_an_empty_index_returns_nothing() -> None:
+    empty = HybridRetriever(WholeDocumentChunker(), SameDirection(), InMemoryVectorStore())
+    assert empty.search("C++", k=3) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "skill", "named"),
+    [
+        ("Languages: Java, C++", "c++", True),
+        ("Languages: JavaScript, C++", "Java", False),
+        ("Languages: C++", "C", False),
+        ("Built REST APIs", "REST API", True),
+        ("Built a REST API", "rest apis", True),
+        ("Object-Oriented Programming", "object oriented", True),
+        ("Test driven development", "test-driven development", True),
+        ("Rebuilt the front-end", "Frontend", True),
+        ("Front end and back end work", "backend", True),
+        ("Full-stack web app", "fullstack", True),
+        ("A fullstack web app", "Full Stack", True),
+        ("Sat in front ending the talk", "frontend", False),
+        ("Won a g o game", "Go", False),
+        ("Packaged it in Docker", "microservices", False),
+        ("Java, C++", " ", False),
+        ("Java, C++", "s", False),
+    ],
+)
+def test_names_skill(text: str, skill: str, named: bool) -> None:
+    assert names_skill(text, skill) is named

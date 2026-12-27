@@ -1,1 +1,1 @@
-"""The application tracker. Week 2 exposes it to agents through an MCP server."""
+"""The application tracker. ``applypilot.mcp_server`` exposes it to MCP clients."""

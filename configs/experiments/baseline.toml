@@ -10,6 +10,7 @@ extractor = "llm"            # LLM lists skills as JSON, each checked against th
 chunker = "fixed"            # 80-word windows, 20 words of overlap
 embedder = "openai_compat"   # nomic-embed-text in Ollama
 store = "memory"
+retriever = "semantic"       # the nearest chunks in meaning
 matcher = "semantic"         # covered if a chunk's cosine similarity >= match_threshold
 writer = "llm"               # LLM writes bullets + cover note from the evidence
 orchestrator = "pipeline"

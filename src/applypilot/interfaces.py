@@ -20,6 +20,8 @@ from applypilot.schemas import (
     MatchReport,
     Requirement,
     RunResult,
+    SaveReceipt,
+    Stage,
 )
 
 
@@ -92,7 +94,7 @@ class Writer(Protocol):
 class Approver(Protocol):
     """The human in the loop. Nothing is saved unless this returns True."""
 
-    def approve(self, draft: Draft, report: MatchReport) -> bool: ...
+    def approve(self, result: RunResult) -> bool: ...
 
 
 class Tracker(Protocol):
@@ -100,9 +102,25 @@ class Tracker(Protocol):
 
     def save(
         self, application: ApplicationCreate, status: ApplicationStatus = "approved"
-    ) -> int: ...
+    ) -> SaveReceipt:
+        """Store it once: saving the exact same application again adds nothing."""
+        ...
 
     def recent(self, limit: int = 50) -> list[ApplicationRecord]: ...
+
+    def get(self, application_id: int) -> ApplicationRecord | None: ...
+
+    def latest_for(self, posting_source: str) -> ApplicationRecord | None:
+        """The newest application saved for this posting, if there is one."""
+        ...
+
+    def set_stage(self, application_id: int, stage: Stage) -> ApplicationRecord | None:
+        """Note how far it has come. None if there is no such application."""
+        ...
+
+    def delete(self, application_id: int) -> bool:
+        """False if there was no such application."""
+        ...
 
 
 class Orchestrator(Protocol):

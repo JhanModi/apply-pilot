@@ -34,7 +34,7 @@ from rich.table import Table
 from applypilot.approval.approvers import AutoApprover
 from applypilot.components import build_components
 from applypilot.config import get_settings, load_experiment
-from applypilot.llm.structured import LLMOutputError
+from applypilot.errors import LLMOutputError
 from applypilot.observability.log import setup_logging
 from applypilot.orchestration import build_orchestrator
 from applypilot.schemas import RunResult

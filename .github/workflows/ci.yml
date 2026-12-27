@@ -39,3 +39,41 @@ jobs:
       # Raise --min-f1 as the extractor improves, so a regression fails the build.
       - name: Evals (skeleton components)
         run: uv run python -m evals.run --config configs/experiments/skeleton.toml --min-f1 0.7
+
+  web:
+    runs-on: ubuntu-latest
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: The API's types are up to date
+        run: npm run types && git diff --exit-code src/lib/api-types.ts
+
+      # First, because it also writes the type files the type check needs.
+      - name: Build
+        run: npm run build
+
+      - name: Lint, types and unit tests
+        run: npm run lint && npm run typecheck && npm test
+
+      # The real server and pages in Chrome, which GitHub's machines have. No model needed.
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Browser tests
+        run: uv sync --locked && npm run e2e

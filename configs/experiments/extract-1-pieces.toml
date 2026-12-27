@@ -1,0 +1,7 @@
+# Extraction, experiment 1: read the posting a few paragraphs at a time. On real postings the
+# model listed about a dozen skills and stopped, often halfway through the requirements.
+# It also says what kind of thing each skill is; "other" is dropped.
+extends = "inject-1-llm-guard.toml"
+
+[components]
+extractor = "llm_pieces"
